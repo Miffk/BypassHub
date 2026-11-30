@@ -80,3 +80,36 @@ def test_log_page_shows_lines_and_clear_survives_full_buffer(app):
     h.lines.append("after clear")
     h.total += 1
     assert app.poll("log")["page"]["blocks"][0]["text"] == "after clear"
+
+
+def test_cloudflare_dns_always_via_vpn_before_direct_lists(tmp_path):
+    from bypasshub import vpn
+    sets = {}
+    for tag in vpn.RULE_SETS:
+        f = tmp_path / f"{tag}.srs"
+        f.write_bytes(b"x")
+        sets[tag] = f
+    cfg = vpn.build_config({"type": "direct", "tag": "proxy"}, mode="tun", ru_direct=True, rule_sets=sets)
+    rules = cfg["route"]["rules"]
+    idx = next(i for i, r in enumerate(rules) if r.get("ip_cidr") == vpn.ALWAYS_PROXY_IPS)
+    assert rules[idx]["outbound"] == "proxy"
+    direct_ip = next(i for i, r in enumerate(rules) if r.get("rule_set") == vpn.DIRECT_IP_SETS)
+    direct_ru = next(i for i, r in enumerate(rules) if r.get("domain_suffix") == vpn.RU_SUFFIXES)
+    assert idx < direct_ip and idx < direct_ru
+
+
+def test_vpn_left_running_by_previous_copy_is_reconnected(tmp_path, monkeypatch):
+    core = Core(Paths(tmp_path / "data"))
+    core.settings.set("vpn", "enabled", True)
+    started = []
+    monkeypatch.setattr(core, "vpn_running", lambda: True)
+    monkeypatch.setattr(core, "_vpn_start", lambda progress=None: started.append(1))
+    core._adopt_running_vpn()
+    assert started == [1]                      # kill switch и слежение за VPN — снова у этой копии
+    core._vpn_parts = ("singbox",)
+    core._adopt_running_vpn()
+    assert started == [1]                      # свой VPN не трогаем
+    core._vpn_parts = ()
+    core.settings.set("vpn", "enabled", False)
+    core._adopt_running_vpn()
+    assert started == [1]                      # VPN выключен в настройках — не включаем

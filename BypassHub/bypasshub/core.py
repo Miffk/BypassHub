@@ -890,6 +890,7 @@ class Core:
         if not (self.settings.get("vpn", "enabled") and self.settings.get("app", "restore_state")):
             with self.lock:
                 self._killswitch_idle()  # VPN при запуске не включится: строгий режим закрывает интернет сразу
+        self._adopt_running_vpn()
         if not self.awg.status().running:
             try:
                 self.awg.restore_dns()  # правило DNS от прежнего туннеля, если программа упала
@@ -917,6 +918,23 @@ class Core:
                     self._vpn_parts = ()
                     self._killswitch_idle()
                     log.error("Не удалось включить VPN: %s", exc)
+
+    def _adopt_running_vpn(self) -> None:
+        """VPN уже работает, а этот BypassHub его не запускал (остался от прежней копии — например, после
+        самообновления). Подключаем заново: иначе не включён kill switch, сбой VPN никто не замечает,
+        а настройки — от прежней версии."""
+        with self.lock:
+            if self._vpn_parts or not self.vpn_running():
+                return
+            if not self.settings.get("vpn", "enabled"):
+                return
+            log.info("VPN уже работал до запуска BypassHub — подключаю заново (kill switch, новые настройки)")
+            try:
+                self._vpn_start()
+            except Exception as exc:
+                self._vpn_parts = ()
+                self._killswitch_idle()
+                log.error("Не удалось подключить VPN заново: %s", exc)
 
     def shutdown(self) -> None:
         self.learner.stop()
