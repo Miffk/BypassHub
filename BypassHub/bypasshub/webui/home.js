@@ -185,7 +185,10 @@ window.Home = (() => {
     tile("tile-tg", "TG WS Proxy", "send", s.tg);
     document.getElementById("q-ru").checked = !!s.quick.ru;
     document.getElementById("q-ks").checked = !!s.quick.ks;
-    document.getElementById("q-strict").checked = !!s.quick.strict;
+    const strict = document.getElementById("q-strict");
+    strict.checked = !!s.quick.strict;
+    strict.disabled = !!s.quick.lockdown;  // включён сверхстрогим режимом — выключается только там
+    strict.title = s.quick.lockdown ? "Включён сверхстрогим режимом (Настройки → Режим разработчика)" : "";
     servers(s.servers || []);
     speed(s.speed);
     avail(s.avail || []);

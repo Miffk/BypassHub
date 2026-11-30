@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import awg, github, selfupdate, tgproxy, vpn, winutil, zapret
+from . import awg, github, lockdown, selfupdate, tgproxy, vpn, winutil, zapret
 from .applearn import AppLearner
 from .awg import AwgManager
 from .killswitch import LINUX_MARK, KillSwitch, Plan
@@ -370,8 +370,53 @@ class Core:
         return bool(on) and mode == "tun" and self.killswitch.supported
 
     def killswitch_strict(self) -> bool:
-        """Строгий режим: интернет закрыт и когда VPN выключен."""
-        return bool(self.settings.get("vpn", "killswitch_strict")) and self.killswitch.supported
+        """Строгий режим: интернет закрыт и когда VPN выключен (сверхстрогий включает его тоже)."""
+        on = self.settings.get("vpn", "killswitch_strict") or self.lockdown_enabled()
+        return bool(on) and self.killswitch.supported
+
+    def lockdown_enabled(self) -> bool:
+        """Сверхстрогий режим: интернет закрыт и когда BypassHub закрыт (см. lockdown.py)."""
+        return bool(self.settings.get("vpn", "lockdown")) and lockdown.supported()
+
+    def set_lockdown(self, on: bool) -> None:
+        """Переключатель «Сверхстрогий режим». Включение ставит постоянную блокировку в систему
+        (пока BypassHub открыт, интернет закрывает строгий kill switch), выключение убирает её."""
+        with self.lock:
+            if on:
+                self.settings.set("vpn", "lockdown", True)
+                self._offline_logged = False
+                if not self._vpn_parts:
+                    self._killswitch_idle()   # сначала строгий kill switch, потом постоянная блокировка
+                try:
+                    lockdown.install()
+                except Exception:
+                    self.settings.set("vpn", "lockdown", False)
+                    if not self._vpn_parts:
+                        self._killswitch_idle()
+                    raise
+                log.info("Сверхстрогий режим включён: без BypassHub интернет закрыт (и после перезагрузки)")
+            else:
+                lockdown.remove()
+                self.settings.set("vpn", "lockdown", False)
+                self._offline_logged = False
+                if not self._vpn_parts:
+                    self._killswitch_idle()
+                log.info("Сверхстрогий режим выключен: блокировка убрана из системы")
+
+    def _lockdown_startup(self) -> None:
+        """BypassHub запущен: блокировка сверхстрогого режима на месте (обновляем — путь к BypassHub
+        мог измениться), но пока он открыт, она не мешает — интернет закрывает строгий kill switch."""
+        if not self.lockdown_enabled():
+            return
+        try:
+            lockdown.ensure()
+        except Exception as exc:
+            log.error("Сверхстрогий режим: не удалось обновить блокировку: %s", exc)
+            try:
+                lockdown.open_runtime()
+            except Exception as exc2:
+                log.error("Сверхстрогий режим: интернет закрыт и для BypassHub открытого: %s. Выключите "
+                          "режим в Настройках → Режим разработчика.", exc2)
 
     def _offline_plan(self) -> Plan:
         """VPN выключен, строгий режим: пропускаем только BypassHub и движки VPN (чтобы VPN можно было
@@ -838,6 +883,10 @@ class Core:
         except Exception as exc:
             log.warning("VPN после перезагрузки: %r", exc)
         self.start_watchdog()
+        if self.lockdown_enabled():
+            with self.lock:
+                self._killswitch_idle()   # строгий kill switch раньше, чем постоянная блокировка уступит
+            self._lockdown_startup()
         if not (self.settings.get("vpn", "enabled") and self.settings.get("app", "restore_state")):
             with self.lock:
                 self._killswitch_idle()  # VPN при запуске не включится: строгий режим закрывает интернет сразу

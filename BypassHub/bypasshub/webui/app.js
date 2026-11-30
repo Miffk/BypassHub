@@ -175,12 +175,26 @@ const App = (() => {
     });
   }
 
+  // режим разработчика: 10 нажатий подряд на «Настройки» в меню
+  let taps = 0, lastTap = 0;
+  async function devTap() {
+    const now = Date.now();
+    taps = now - lastTap < 1500 ? taps + 1 : 1;
+    lastTap = now;
+    if (taps >= 7 && taps < 10) toast(`Ещё ${10 - taps} — и откроется режим разработчика`);
+    if (taps < 10) return;
+    taps = 0;
+    const res = await call("act", "settings", "dev.unlock", null);
+    if (res && res.toast) toast(res.toast);
+    poll(true);
+  }
+
   // ------------------------------------------------------------ события
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-page],[data-act],[data-fold],[data-seg] button,[data-local] button,[data-server],[data-hotkey],#support");
     if (!t) return;
     if (t.id === "support") return act("support");
-    if (t.dataset.page) return show(t.dataset.page);
+    if (t.dataset.page) { if (t.dataset.page === "settings") devTap(); return show(t.dataset.page); }
     if (t.dataset.fold) { Forms.toggleFold(t.dataset.fold); call("act", page, "ui.fold", Forms.openMap()); return poll(true); }
     if (t.dataset.server) return act("server", t.dataset.server);
     if (t.dataset.hotkey) return captureHotkey(t);

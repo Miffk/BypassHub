@@ -106,8 +106,10 @@ def build(app):
                        "всегда идут через VPN."),
         ui.toggle("killswitch", "Kill switch: без VPN — без интернета", s.get("vpn", "killswitch"),
                   help=KILLSWITCH_INTRO + "<br><br>" + KILLSWITCH_DETAILS),
-        ui.toggle("strict", "Строгий режим: без интернета, даже когда VPN выключен", s.get("vpn", "killswitch_strict"),
-                  help=STRICT_INTRO + "<br><br>" + STRICT_DETAILS,
+        ui.toggle("strict", "Строгий режим: без интернета, даже когда VPN выключен",
+                  s.get("vpn", "killswitch_strict") or core.lockdown_enabled(),
+                  help=STRICT_INTRO + "<br><br>" + STRICT_DETAILS, disabled=core.lockdown_enabled(),
+                  hint="Включён сверхстрогим режимом (Настройки → Режим разработчика)" if core.lockdown_enabled() else "",
                   confirm_on="Строгий режим: пока VPN выключен, интернет будет закрыт для всех программ, кроме "
                              "BypassHub и локальной сети. Он откроется, когда вы включите VPN или закроете "
                              "BypassHub.\n\nВключить?"),

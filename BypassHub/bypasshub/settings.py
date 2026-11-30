@@ -36,6 +36,7 @@ DEFAULTS: Dict[str, Any] = {
         "ru_direct": True,         # российские сайты — напрямую (только для VLESS)
         "killswitch": False,       # без VPN — без интернета (режим «Весь трафик», пока открыт BypassHub)
         "killswitch_strict": False,  # строгий режим: интернет закрыт и когда VPN выключен (пока открыт BypassHub)
+        "lockdown": False,         # сверхстрогий режим (режим разработчика): интернет закрыт и без BypassHub
         "lan_access": True,        # устарело (до 1.11.0): выключено — kill switch клиента AmneziaWG
         "proxy_port": 2080,
         "profiles": [],            # [{"id", "kind": "vless"|"awg", "name", "data", "sub"}]
@@ -62,6 +63,7 @@ DEFAULTS: Dict[str, Any] = {
         "last_boot": 0,            # время включения ПК при прошлом запуске (VPN после перезагрузки выключается)
         "ui": "web",               # окно: web — новое (HTML), qt — прежнее
         "seen_changelog": "",      # версия, «Что нового» которой уже открывали (иначе — точка в меню)
+        "dev_mode": False,         # режим разработчика (10 нажатий на «Настройки»)
     },
     "ui": {
         "expanded": [],            # раскрытые сворачиваемые разделы окна
