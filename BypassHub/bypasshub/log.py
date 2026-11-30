@@ -18,6 +18,7 @@ class MemoryHandler(logging.Handler):
     def __init__(self, capacity: int = 2000):
         super().__init__()
         self.lines: deque = deque(maxlen=capacity)
+        self.total = 0   # сколько строк было всего (для «Очистить» в журнале)
         self._listeners: List[Callable[[str], None]] = []
         self._lock = threading.Lock()
 
@@ -41,6 +42,7 @@ class MemoryHandler(logging.Handler):
             return
         with self._lock:
             self.lines.append(line)
+            self.total += 1
             listeners = list(self._listeners)
         for fn in listeners:
             try:

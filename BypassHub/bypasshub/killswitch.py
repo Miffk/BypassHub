@@ -230,8 +230,12 @@ if winutil.IS_WINDOWS:
         fw.FwpmFilterAdd0.argtypes = [H, POINTER(FWPM_FILTER0), c_void_p, POINTER(c_uint64)]
         fw.FwpmGetAppIdFromFileName0.argtypes = [c_wchar_p, POINTER(POINTER(FWP_BYTE_BLOB))]
         fw.FwpmFreeMemory0.argtypes = [POINTER(c_void_p)]
+        fw.FwpmFilterDeleteByKey0.argtypes = [H, POINTER(GUID)]
+        fw.FwpmSubLayerDeleteByKey0.argtypes = [H, POINTER(GUID)]
+        fw.FwpmSubLayerGetByKey0.argtypes = [H, POINTER(GUID), POINTER(c_void_p)]
         for name in ("FwpmEngineOpen0", "FwpmEngineClose0", "FwpmTransactionBegin0", "FwpmTransactionCommit0",
-                     "FwpmTransactionAbort0", "FwpmSubLayerAdd0", "FwpmFilterAdd0", "FwpmGetAppIdFromFileName0"):
+                     "FwpmTransactionAbort0", "FwpmSubLayerAdd0", "FwpmFilterAdd0", "FwpmGetAppIdFromFileName0",
+                     "FwpmFilterDeleteByKey0", "FwpmSubLayerDeleteByKey0", "FwpmSubLayerGetByKey0"):
             getattr(fw, name).restype = c_uint32
         fw.FwpmFreeMemory0.restype = None
         return fw
@@ -246,28 +250,27 @@ def _check(code: int, what: str) -> None:
         raise WfpError(f"{what}: ошибка WFP 0x{code & 0xFFFFFFFF:08X}")
 
 
-class _WfpSession:
-    """Один динамический сеанс WFP с нашими фильтрами. Закрыли сеанс — фильтров нет."""
+class _Wfp:
+    """Сеанс WFP. Динамический: закрыли сеанс (или программа завершилась) — его фильтров нет.
+    Обычный: фильтры с флагом «постоянный» остаются и после перезагрузки (сверхстрогий режим)."""
 
-    def __init__(self, plan: Plan) -> None:
+    def __init__(self, name: str, dynamic: bool = True) -> None:
         self._fw = _api()
         self._keep: List[Any] = []   # всё, на что ссылаются структуры, — живёт, пока идёт добавление
         self._app_ids: List[Any] = []
         self.filters: Dict[int, str] = {}  # id фильтра → что он делает (для разбора журнала WFP)
+        self.prefix = name
         self.handle = c_void_p()
         session = FWPM_SESSION0()
-        session.displayData.name = "BypassHub kill switch"
-        session.flags = FWPM_SESSION_FLAG_DYNAMIC
+        session.displayData.name = name
+        session.flags = FWPM_SESSION_FLAG_DYNAMIC if dynamic else 0
         _check(self._fw.FwpmEngineOpen0(None, RPC_C_AUTHN_WINNT, None, byref(session), byref(self.handle)),
                "открыть WFP")
-        try:
-            self._install(plan)
-        except Exception:
-            self.close()
-            raise
-        finally:
-            self._free_app_ids()
-            self._keep.clear()
+
+    def done(self) -> None:
+        """Фильтры добавлены — временные структуры больше не нужны."""
+        self._free_app_ids()
+        self._keep.clear()
 
     # ---------------------------------------------------------------- значения условий
     def _cond(self, field_key: str, match: int, vtype: int, **value: Any) -> "FWPM_FILTER_CONDITION0":
@@ -317,10 +320,11 @@ class _WfpSession:
 
     # ---------------------------------------------------------------- фильтры
     def _filter(self, sublayer: "GUID", layer: str, name: str, weight: int, permit: bool,
-                conds: List["FWPM_FILTER_CONDITION0"]) -> None:
+                conds: List["FWPM_FILTER_CONDITION0"], key: Optional[str] = None, flags: int = 0) -> None:
         f = FWPM_FILTER0()
-        f.filterKey = GUID.of()
-        f.displayData.name = f"BypassHub kill switch: {name}"
+        f.filterKey = GUID.of(key)
+        f.flags = flags
+        f.displayData.name = f"{self.prefix}: {name}"
         f.layerKey = GUID.of(layer)
         f.subLayerKey = sublayer
         f.weight.type = FWP_UINT8
@@ -334,6 +338,25 @@ class _WfpSession:
         fid = c_uint64()
         _check(self._fw.FwpmFilterAdd0(self.handle, byref(f), None, byref(fid)), f"фильтр «{name}»")
         self.filters[fid.value] = f"{name} ({'v6' if layer == LAYER_CONNECT_V6 else 'v4'})"
+
+    def close(self) -> None:
+        if self.handle:
+            self._fw.FwpmEngineClose0(self.handle)
+            self.handle = c_void_p()
+
+
+class _WfpSession(_Wfp):
+    """Kill switch: один динамический сеанс WFP с нашими фильтрами. Закрыли сеанс — фильтров нет."""
+
+    def __init__(self, plan: Plan) -> None:
+        super().__init__("BypassHub kill switch")
+        try:
+            self._install(plan)
+        except Exception:
+            self.close()
+            raise
+        finally:
+            self.done()
 
     def _install(self, plan: Plan) -> None:
         fw, h = self._fw, self.handle
@@ -370,11 +393,6 @@ class _WfpSession:
         except Exception:
             fw.FwpmTransactionAbort0(h)
             raise
-
-    def close(self) -> None:
-        if self.handle:
-            self._fw.FwpmEngineClose0(self.handle)
-            self.handle = c_void_p()
 
 
 class _WindowsBackend:

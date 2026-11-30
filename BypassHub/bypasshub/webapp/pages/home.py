@@ -48,7 +48,9 @@ def vpn_state(app) -> Dict[str, Any]:
                                                          else "программы ходят в интернет напрямую.")}
     if vs.killswitch:
         return {"on": False, "status": "Интернет закрыт", "server": active.name if active else "",
-                "hint": "Строгий kill switch: пока VPN выключен, интернет закрыт для всех программ, кроме BypassHub."}
+                "hint": ("Сверхстрогий режим: пока VPN выключен, интернет закрыт для всех программ, кроме BypassHub, "
+                         "а без BypassHub — закрыт совсем." if core.lockdown_enabled() else
+                         "Строгий kill switch: пока VPN выключен, интернет закрыт для всех программ, кроме BypassHub.")}
     if auto:
         return {"on": False, "status": "Выключен", "server": "Авто — лучший сервер"}
     if active is None:
@@ -151,7 +153,8 @@ def state(app) -> Dict[str, Any]:
     s = app.core.settings
     return {"vpn": vpn_state(app), "zapret": zapret_state(app), "tg": tg_state(app),
             "quick": {"ru": bool(s.get("vpn", "ru_direct")), "ks": bool(s.get("vpn", "killswitch")),
-                      "strict": bool(s.get("vpn", "killswitch_strict"))},
+                      "strict": bool(s.get("vpn", "killswitch_strict")) or app.core.lockdown_enabled(),
+                      "lockdown": app.core.lockdown_enabled()},
             "servers": servers(app), "ip": ip_state(app), "speed": speed_state(app), "avail": avail(app), "updates": updates_state(app),
             "checking": "check" in app.busy, "pinging": "ping" in app.busy}
 

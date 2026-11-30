@@ -128,7 +128,7 @@ window.Forms = (() => {
     if (b.type === "group") return `<div class="group-title">${esc(b.title)}</div>`;
     if (b.type === "notice") return `<div class="notice ${b.kind || "warn"}">${icon(b.kind === "info" ? "news" : "shield")}<span>${esc(b.text)}</span></div>`;
     if (b.type === "grid") return `<div class="grid">${b.blocks.map(block).join("")}</div>`;
-    return "";
+    return item(b);  // элемент прямо на странице, без раздела (журнал)
   }
 
   function render(page) {

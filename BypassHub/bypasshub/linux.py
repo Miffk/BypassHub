@@ -825,16 +825,18 @@ def serve(data_root: str) -> int:
 
 def _drop_killswitch() -> None:
     """BypassHub закрылся (или упал) — kill switch больше некому обслуживать: убираем его правила,
-    чтобы не остаться без интернета."""
+    чтобы не остаться без интернета. Если включён сверхстрогий режим — наоборот, возвращаем его
+    блокировку: без BypassHub интернет закрыт."""
     from .killswitch import linux_cleanup_command
-    argv = linux_cleanup_command()
-    exe = which(argv[0])
-    if not exe:
-        return
-    try:
-        subprocess.run([exe] + argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
-    except Exception:
-        pass
+    from .lockdown import linux_relock_command
+    for argv in (linux_cleanup_command(), linux_relock_command()):
+        exe = which(argv[0]) if argv else None
+        if not exe:
+            continue
+        try:
+            subprocess.run([exe] + argv[1:], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except Exception:
+            pass
 
 
 def shell_join(argv: Sequence[str]) -> str:

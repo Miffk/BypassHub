@@ -91,6 +91,8 @@ def build(app):
     ], help="Резервная копия — все настройки в одном файле: BypassHub, zapret (Game Filter, IPSet, фейки, списки, "
             "исключения) и TG WS Proxy. Удобно для переноса на другой компьютер. В файле есть secret прокси — не "
             "публикуйте его.", collapsible=True, key="settings.data"))
+    if s.get("app", "dev_mode"):
+        blocks.append(_dev_section(app))
     blocks.append(ui.section("О программе", [
         ui.text(f"{APP_NAME} {__version__} — zapret-discord-youtube, tg-ws-proxy и свой VPN (VLESS, Hysteria2, "
                 "AmneziaWG) в одном окне."),
@@ -100,6 +102,48 @@ def build(app):
                    ui.button("url", "tg-ws-proxy", arg="https://github.com/Flowseal/tg-ws-proxy")),
     ], collapsible=True, key="settings.about"))
     return ui.page("Настройки", blocks)
+
+
+# ------------------------------------------------------------------ режим разработчика
+
+def _dev_section(app):
+    from ... import lockdown
+    on = app.core.lockdown_enabled()
+    cmd = lockdown.unlock_command()
+    return ui.section("Режим разработчика", [
+        ui.toggle("lockdown", "Сверхстрогий режим: без BypassHub — без интернета", on,
+                  help=lockdown.INTRO + "<br><br>" + lockdown.DETAILS.format(cmd=cmd),
+                  hint="Работает: без BypassHub интернет закрыт, и после перезагрузки тоже" if on else "",
+                  disabled="lockdown" in app.busy or not lockdown.supported(),
+                  confirm_on=LOCKDOWN_CONFIRM.format(cmd=cmd)),
+        ui.buttons(ui.button("dev.off", "Выключить режим разработчика")),
+    ], help="Экспериментальные функции. Режим открывается 10 нажатиями на «Настройки» в меню.")
+
+
+LOCKDOWN_CONFIRM = ("Сверхстрогий режим: интернет будет закрыт и тогда, когда BypassHub закрыт, и сразу после "
+                    "включения компьютера — для всех программ, кроме BypassHub и локальной сети. Пока BypassHub "
+                    "открыт, интернет работает только через VPN.\n\nВыключить блокировку можно только здесь или "
+                    "командой «{cmd} --unlock-internet» от имени администратора.\n\nВключить?")
+
+
+def _dev_unlock(app, _):
+    if app.core.settings.get("app", "dev_mode"):
+        return ui.done("Режим разработчика уже включён")
+    app.core.settings.set("app", "dev_mode", True)
+    return ui.done("Режим разработчика включён — раздел внизу Настроек", go="settings")
+
+
+def _dev_off(app, _):
+    if app.core.lockdown_enabled():
+        return ui.error("Сначала выключите сверхстрогий режим.")
+    app.core.settings.set("app", "dev_mode", False)
+    return ui.done("Режим разработчика выключен")
+
+
+def _lockdown(app, on):
+    on = bool(on)
+    app.run("lockdown", lambda: app.core.set_lockdown(on), None, "", "Сверхстрогий режим")
+    return {}
 
 
 # ------------------------------------------------------------------ оформление
@@ -311,5 +355,6 @@ ACTIONS = {
     "hotkey.clear": _hk_clear, "hotkeys.defaults": _hk_defaults,
     "data.open": lambda app, v: winutil.open_path(app.core.paths.root), "data.export": _export,
     "data.import": _import, "url": lambda app, url: app.open_url(str(url)),
+    "dev.unlock": _dev_unlock, "dev.off": _dev_off, "lockdown": _lockdown,
     **{f"app.{k}": _app_switch(k) for k, _ in APP_SWITCHES},
 }

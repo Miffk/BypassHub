@@ -43,6 +43,28 @@ def _linux_setup(paths: Paths) -> None:
     linux.install_menu_entry(icon)
 
 
+def _unlock_internet(paths: Paths) -> int:
+    """--unlock-internet: убрать блокировку сверхстрогого режима, даже если окно BypassHub не открывается."""
+    from bypasshub import lockdown
+    from bypasshub.settings import Settings
+    setup_logging(paths.log_file)
+    try:
+        lockdown.remove()
+        settings = Settings(paths.settings)
+        settings.set("vpn", "lockdown", False)
+    except Exception as exc:
+        log.error("Сверхстрогий режим не снят: %s", exc)
+        text = f"Не удалось снять блокировку: {exc}"
+        print(text, file=sys.stderr)
+        winutil.message_box(text, APP_NAME, error=True)
+        return 1
+    log.info("Сверхстрогий режим выключен командой --unlock-internet")
+    text = "Блокировка сверхстрогого режима снята — интернет снова работает и без BypassHub."
+    print(text)
+    winutil.message_box(text, APP_NAME)
+    return 0
+
+
 def main() -> int:
     from bypasshub import tgrun
     if len(sys.argv) > 2 and sys.argv[1] == tgrun.FLAG:  # Linux: tg-ws-proxy без окна (см. tgrun.py)
@@ -59,6 +81,8 @@ def main() -> int:
     ap.add_argument("--action", choices=sorted(ACTIONS), default=None,
                     help="передать запущенному BypassHub действие (для своих горячих клавиш в Linux)")
     ap.add_argument("--root-helper", metavar="DATA_DIR", default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--unlock-internet", action="store_true",
+                    help="снять блокировку сверхстрогого режима (интернет без BypassHub)")
     args = ap.parse_args()
 
     winutil.restore_library_path()  # Linux: дочерним программам — системные библиотеки, а не наши
@@ -77,6 +101,9 @@ def main() -> int:
 
     paths = Paths(args.data_dir)
     paths.ensure()
+
+    if args.unlock_internet:
+        return _unlock_internet(paths)
 
     if args.action:  # уже запущенная копия (или эта, после запуска) выполнит действие
         paths.action_flag(args.action).touch()
