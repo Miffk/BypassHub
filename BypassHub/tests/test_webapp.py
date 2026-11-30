@@ -124,3 +124,33 @@ def test_sheet_actions_and_close(app):
 
 def test_unknown_action_is_error(app):
     assert "error" in app.act("home", "no.such.action")
+
+
+def test_public_ip_rechecked_when_vpn_connects(app, monkeypatch):
+    from bypasshub import netcheck
+    from bypasshub.tgproxy import TgStatus
+    from bypasshub.zapret import ZapretStatus
+    scheduled = []
+    monkeypatch.setattr(app, "_schedule_check", lambda delay: scheduled.append(delay))
+    app._apply_status(ZapretStatus(), TgStatus(), VpnState())           # первый статус: VPN выключен
+    app.ip = netcheck.PublicIp("198.51.100.7", "RU")                     # адрес до подключения VPN
+    assert scheduled == [] and app.poll("home")["home"]["speed"]["ip"] == "IP 198.51.100.7 · RU"
+    app._apply_status(ZapretStatus(), TgStatus(), VpnState(running=True, kind="awg"))
+    assert app.ip is None and scheduled == [4.0]                         # прежний адрес не показываем
+    assert app.poll("home")["home"]["speed"]["ip"] == "IP проверяется…"
+    app._apply_status(ZapretStatus(), TgStatus(), VpnState(running=True, kind="awg"))
+    assert scheduled == [4.0]                                            # ничего не сменилось — без проверки
+
+
+def test_public_ip_result_dropped_if_route_changed_meanwhile(app, monkeypatch):
+    from bypasshub import netcheck
+    from bypasshub.tgproxy import TgStatus
+    from bypasshub.zapret import ZapretStatus
+    scheduled, jobs = [], []
+    monkeypatch.setattr(app, "_schedule_check", lambda delay: scheduled.append(delay))
+    app.run = lambda key, fn, done=None, busy="", title="": jobs.append(done) or True
+    app._apply_status(ZapretStatus(), TgStatus(), VpnState())
+    app.check_services()                                                 # проверка началась без VPN…
+    app._apply_status(ZapretStatus(), TgStatus(), VpnState(running=True, kind="awg"))  # …VPN подключился
+    jobs[0](([], netcheck.PublicIp("198.51.100.7", "RU")))
+    assert app.ip is None and scheduled == [4.0, 1.0]                    # старый ответ выброшен, проверка заново

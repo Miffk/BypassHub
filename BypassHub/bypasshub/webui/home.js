@@ -146,7 +146,7 @@ window.Home = (() => {
         <div class="rate up">${icon("download")}<b>${uv}</b><small>${uu}</small></div></div>
       ${chart(d, u)}
       <div class="speed-foot"><span>за сеанс: ↓ ${size(sp.total[0])} · ↑ ${size(sp.total[1])}</span>
-        ${sp.ip ? `<span>IP ${esc(sp.ip)}</span>` : ""}</div>`);
+        ${sp.ip ? `<span>${esc(sp.ip)}</span>` : ""}</div>`);
   }
 
   function avail(items) {
