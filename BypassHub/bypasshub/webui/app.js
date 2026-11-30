@@ -24,8 +24,12 @@ const App = (() => {
   }
 
   // ------------------------------------------------------------ оформление и меню
+  let lastTheme = "";
   function theme(t) {
     if (!t) return;
+    const key = JSON.stringify(t);
+    if (key === lastTheme) return;
+    lastTheme = key;
     document.documentElement.dataset.theme = t.mode;
     const a = t.accents || ["#2b7fff"];
     const st = document.documentElement.style;
@@ -36,9 +40,9 @@ const App = (() => {
   }
 
   function renderNav() {
-    $("nav").innerHTML = nav.map(([key, title, ic]) =>
+    morph($("nav"), nav.map(([key, title, ic]) =>
       `<a class="nav-item ${key === page ? "active" : ""}" data-page="${key}">${icon(ic)}<span>${esc(title)}</span>` +
-      (lastDots[key] ? `<span class="dot"></span>` : "") + `</a>`).join("");
+      (lastDots[key] ? `<span class="dot"></span>` : "") + `</a>`).join(""));
   }
 
   // ------------------------------------------------------------ страницы
@@ -52,7 +56,7 @@ const App = (() => {
   function apply(res, force) {
     if (!res) return;
     if (res.theme) theme(res.theme);
-    if (res.dots) { lastDots = res.dots; renderNav(); }
+    if (res.dots && JSON.stringify(res.dots) !== JSON.stringify(lastDots)) { lastDots = res.dots; renderNav(); }
     if (page === "home") {
       if (!$("hero")) $("content").innerHTML = Home.html();
       if (res.home) Home.render(res.home);
@@ -62,7 +66,7 @@ const App = (() => {
       const scroll = $("content").scrollTop;
       const logEl = $("log");
       const atEnd = !logEl || logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
-      $("content").innerHTML = Forms.render(res.page);
+      morph($("content"), Forms.render(res.page));
       for (const [id, v] of Object.entries(dirty)) {
         if (id.startsWith("seg:")) {
           const seg = document.querySelector(`[data-local="${CSS.escape(id.slice(4))}"]`);
@@ -81,7 +85,7 @@ const App = (() => {
       const sh = $("sheet");
       const inner = sh.querySelector(".sheet");
       const sheetScroll = inner ? inner.scrollTop : 0;
-      sh.innerHTML = Forms.sheet(res.page.sheet);
+      morph(sh, Forms.sheet(res.page.sheet));
       const inner2 = sh.querySelector(".sheet"); if (inner2) inner2.scrollTop = sheetScroll;
     }
     if (page === "home" || (res.page && !res.page.sheet)) { if ($("sheet").innerHTML) $("sheet").innerHTML = ""; }

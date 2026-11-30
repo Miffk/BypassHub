@@ -54,13 +54,13 @@ window.Home = (() => {
     el.classList.toggle("on", v.on && !v.busy);
     el.classList.toggle("busy", !!v.busy);
     document.getElementById("hero-status").textContent = v.status;
-    document.getElementById("hero-server").innerHTML = v.server
+    morph(document.getElementById("hero-server"), v.server
       ? icon("vpn") + `<span>${esc(v.server)}</span>` + (v.on && v.ping ? `<span class="ping ${pingClass(v.ping)}">${Math.round(v.ping)} мс</span>` : "")
-      : "";
-    document.getElementById("chips").innerHTML = v.on && !v.busy
+      : "");
+    morph(document.getElementById("chips"), v.on && !v.busy
       ? (v.chips || []).map((c) => `<span class="chip">${c === "kill switch" ? icon("lock") : ""}${esc(c)}</span>`).join("")
-      : `<p class="hint">${esc(v.hint || "Нажмите на кнопку, чтобы подключиться")}</p>`;
-    document.getElementById("spark").innerHTML = v.on && v.history && v.history.length > 2 ? spark(v.history) : "";
+      : `<p class="hint">${esc(v.hint || "Нажмите на кнопку, чтобы подключиться")}</p>`);
+    morph(document.getElementById("spark"), v.on && v.history && v.history.length > 2 ? spark(v.history) : "");
     since = v.on && !v.busy && v.since ? v.since : null;
     tick();
   }
@@ -93,15 +93,15 @@ window.Home = (() => {
     const el = document.getElementById(id);
     el.classList.toggle("on", !!t.on);
     el.classList.toggle("busy", !!t.busy);
-    el.innerHTML = `<div class="squircle">${icon(ic)}</div>
+    morph(el, `<div class="squircle">${icon(ic)}</div>
       <div class="tile-body"><div class="tile-title">${title}</div>
         <div class="state ${t.warn ? "warn" : ""}"><i></i>${esc(t.status)}</div><div class="sub">${esc(t.sub)}</div></div>
-      <input type="checkbox" class="switch" ${t.on ? "checked" : ""} ${t.busy ? "disabled" : ""} tabindex="-1">`;
+      <input type="checkbox" class="switch" ${t.on ? "checked" : ""} ${t.busy ? "disabled" : ""} tabindex="-1">`);
   }
 
   function servers(list) {
     const el = document.getElementById("servers");
-    el.innerHTML = list.length ? list.map((sv) => `
+    morph(el, list.length ? list.map((sv) => `
       <div class="server ${sv.active ? "active" : ""}" data-server="${esc(sv.id)}">
         <div class="flag">${sv.id === "auto" ? icon("bolt") : esc(sv.code || "—")}</div>
         <div class="grow"><div class="name">${esc(sv.name)}</div><div class="kind">${esc(sv.kind)}</div></div>
@@ -109,7 +109,7 @@ window.Home = (() => {
         ${sv.ping != null ? `<span class="ping ${pingClass(sv.ping)}">${sv.ping === false ? "нет ответа" : Math.round(sv.ping) + " мс"}</span>` : ""}
       </div>`).join("")
       : `<div class="empty"><p>Серверов пока нет — добавьте ключ VLESS, Hysteria2 или AmneziaVPN.</p>
-         <button class="btn small primary" data-page="vpn">Добавить сервер</button></div>`;
+         <button class="btn small primary" data-page="vpn">Добавить сервер</button></div>`);
   }
 
   const fmt = (bps) => {
@@ -140,34 +140,34 @@ window.Home = (() => {
     if (!sp) return;
     const d = sp.down || [], u = sp.up || [];
     const [dv, du] = fmt(d[d.length - 1] || 0), [uv, uu] = fmt(u[u.length - 1] || 0);
-    document.getElementById("speed").innerHTML = `<div class="card-head" style="margin:0"><h2>Скорость</h2>
+    morph(document.getElementById("speed"), `<div class="card-head" style="margin:0"><h2>Скорость</h2>
         <span class="via">${esc(sp.via)}</span></div>
       <div class="rates"><div class="rate down">${icon("download")}<b>${dv}</b><small>${du}</small></div>
         <div class="rate up">${icon("download")}<b>${uv}</b><small>${uu}</small></div></div>
       ${chart(d, u)}
       <div class="speed-foot"><span>за сеанс: ↓ ${size(sp.total[0])} · ↑ ${size(sp.total[1])}</span>
-        ${sp.ip ? `<span>IP ${esc(sp.ip)}</span>` : ""}</div>`;
+        ${sp.ip ? `<span>IP ${esc(sp.ip)}</span>` : ""}</div>`);
   }
 
   function avail(items) {
     const label = { ok: "Доступен", part: "Частично", bad: "Недоступен", wait: "Проверка…", none: "Не проверено" };
-    document.getElementById("avail").innerHTML = items.map((a) => {
+    morph(document.getElementById("avail"), items.map((a) => {
       const pct = a.ms == null ? (a.state === "part" ? 45 : a.state === "bad" ? 8 : 0) : Math.max(8, 100 - a.ms / 4);
       return `<div class="svc ${a.state}"><div class="squircle">${icon(a.icon)}</div>
         <div style="flex:1;min-width:0"><div class="n">${esc(a.name)}</div>
         <div class="s">${label[a.state] || "—"}${a.ms != null ? " · " + Math.round(a.ms) + " мс" : ""}</div>
         <div class="bar"><span style="width:${pct}%"></span></div></div></div>`;
-    }).join("");
+    }).join(""));
   }
 
   function updates(u) {
     const pending = u.pending || [];
-    document.getElementById("updates").innerHTML = `<h2>Обновления</h2>
+    morph(document.getElementById("updates"), `<h2>Обновления</h2>
       <div class="ver">BypassHub ${esc(u.version)}</div>
       <div class="note"><i style="${pending.length ? "background:var(--yellow)" : ""}"></i>${
         pending.length ? "Доступно: " + pending.map(esc).join(", ") : esc(u.note || "Всё актуально")}</div>
       <div class="row">${pending.length ? `<button class="btn small primary" data-act="update_all">${icon("download")}Обновить</button>` : ""}
-        <button class="btn small" data-page="updates">Открыть</button></div>`;
+        <button class="btn small" data-page="updates">Открыть</button></div>`);
   }
 
   function render(s) {
@@ -176,7 +176,7 @@ window.Home = (() => {
       : "Всё выключено — нажмите на сервис, чтобы включить";
     const check = document.getElementById("check");
     check.disabled = !!s.checking;
-    check.innerHTML = icon("refresh") + (s.checking ? "Проверка…" : "Проверить");
+    morph(check, icon("refresh") + (s.checking ? "Проверка…" : "Проверить"));
     const ping = document.getElementById("ping");
     ping.disabled = !!s.pinging;
     ping.textContent = s.pinging ? "Проверка…" : "Проверить пинг";
