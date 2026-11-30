@@ -55,6 +55,13 @@
   opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s var(--ease); backdrop-filter: blur(20px); }
 :root[data-theme="light"] .help .tip { --tip-bg: rgba(255, 255, 255, .97); }
 .help:hover .tip, .help:focus .tip { opacity: 1; transform: translateX(-50%); }
+/* карточка с открытой подсказкой — поверх соседних (у каждой карточки своё «стекло», и следующая иначе
+   накрывает подсказку и размывает её) */
+.card:has(.help:hover), .card:has(.help:focus), .sheet:has(.help:hover) { z-index: 40; }
+/* подсказка у нижнего края окна — открывается вверх, у правого — сдвигается влево */
+.help.up .tip { top: auto; bottom: calc(100% + 8px); transform: translateX(var(--tip-dx, -50%)) translateY(4px); }
+.help .tip { transform: translateX(var(--tip-dx, -50%)) translateY(-4px); }
+.help:hover .tip, .help:focus .tip { transform: translateX(var(--tip-dx, -50%)); }
 
 /* ряды */
 .row-line { display: flex; align-items: center; gap: 14px; min-height: 34px; }

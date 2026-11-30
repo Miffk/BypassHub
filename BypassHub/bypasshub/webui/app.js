@@ -193,6 +193,21 @@ const App = (() => {
     poll(true);
   }
 
+  // подсказка «?»: чтобы не уходила за край окна — вверх у нижнего края, влево у правого
+  document.addEventListener("mouseover", (e) => {
+    const h = e.target.closest && e.target.closest(".help");
+    if (!h || h.contains(e.relatedTarget)) return;
+    const tip = h.querySelector(".tip");
+    if (!tip) return;
+    h.classList.remove("up");
+    h.style.removeProperty("--tip-dx");
+    const r = h.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
+    if (r.bottom + 8 + th > window.innerHeight - 8 && r.top - 8 - th > 8) h.classList.add("up");
+    const left = r.left + r.width / 2 - tw / 2;
+    const shift = Math.min(0, window.innerWidth - 12 - (left + tw)) + Math.max(0, 12 - left);
+    if (shift) h.style.setProperty("--tip-dx", `calc(-50% + ${Math.round(shift)}px)`);
+  });
+
   // ------------------------------------------------------------ события
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-page],[data-act],[data-fold],[data-seg] button,[data-local] button,[data-server],[data-hotkey],#support");
