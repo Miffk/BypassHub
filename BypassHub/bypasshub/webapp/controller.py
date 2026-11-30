@@ -26,6 +26,7 @@ NAV = [
     ("settings", "Настройки", "settings"), ("log", "Журнал", "list"),
 ]
 PING_MAX_AGE = 300       # с: при открытии главной/VPN пинг обновляется, если старше
+RECHECK_DELAY = 4.0      # с: после подключения VPN (или смены сервера) — проверить IP заново
 CHECK_PERIOD = 180       # с: доступность сервисов проверяется сама, пока окно открыто
 HISTORY = 24             # точек на графике задержки
 SPEED_POINTS = 60        # секунд на графике скорости
@@ -57,6 +58,8 @@ class WebApp:
         self._wake = threading.Event()
         self._closing = False
         self._last_check = 0.0
+        self._route: Optional[tuple] = None        # куда сейчас идёт трафик (VPN, сервер) — сменился: IP заново
+        self._recheck: Optional[threading.Timer] = None
         self.window: Any = None                    # окно (pywebview) — для диалогов выбора файла и показа
         self.speed_down: Deque[float] = collections.deque([0.0] * SPEED_POINTS, maxlen=SPEED_POINTS)
         self.speed_up: Deque[float] = collections.deque([0.0] * SPEED_POINTS, maxlen=SPEED_POINTS)
@@ -165,6 +168,15 @@ class WebApp:
             self._wake.clear()
 
     def _apply_status(self, zs: ZapretStatus, ts: TgStatus, vs: VpnState) -> None:
+        route = (bool(vs.running), vs.kind if vs.running else "", vs.current if vs.running else "")
+        if route != self._route:
+            first = self._route is None
+            self._route = route
+            if not first:
+                # VPN подключился, отключился или сменил сервер: прежний внешний IP больше не верен —
+                # проверяем заново, когда туннель устоится
+                self.ip, self.ip_at = None, ""
+                self._schedule_check(RECHECK_DELAY)
         if vs.running and not self.vs.running:
             self.vpn_since = time.time() * 1000
             self.history.clear()
@@ -185,13 +197,22 @@ class WebApp:
     def check_services(self) -> None:
         self._last_check = time.time()
 
+        route = self._route
+
         def work():
             return netcheck.check_services(), netcheck.public_ip()
 
         def done(res):
             states, ip = res
             self.avail = {st.name: st for st in states}
+            if self._route != route:
+                # пока проверяли, VPN подключился или отключился — адрес уже не тот: проверим ещё раз
+                self._schedule_check(1.0)
+                return
             if ip is not None:
+                if self.ip is None or self.ip.country != ip.country:
+                    log.info("Внешний адрес — страна %s (%s)", ip.country or "?",
+                             "VPN подключён" if route and route[0] else "без VPN")
                 self.ip, self.ip_at = ip, time.strftime("%H:%M")
         self.run("check", work, done, "Проверка…", "Проверка доступности")
 
@@ -232,9 +253,16 @@ class WebApp:
             self.run("vpn", fn, lambda _: self._after_toggle("VPN", "vpn"), "Подключение…" if on else "Отключение…",
                      "VPN")
 
+    def _schedule_check(self, delay: float) -> None:
+        if self._recheck is not None:
+            self._recheck.cancel()
+        self._recheck = threading.Timer(delay, self.check_services)
+        self._recheck.daemon = True
+        self._recheck.start()
+
     def _after_toggle(self, title: str, key: str) -> str:
         on = self.core.settings.get(key, "enabled")
-        threading.Timer(2.5, self.check_services).start()
+        self._schedule_check(2.5)
         return f"{title} включён" if on else f"{title} выключен"
 
     def apply_vpn(self) -> None:

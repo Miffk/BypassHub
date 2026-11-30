@@ -125,7 +125,8 @@ def speed_state(app) -> Dict[str, Any]:
     ip = app.ip
     return {"down": list(app.speed_down), "up": list(app.speed_up), "via": app.speed_via,
             "total": list(app.speed_total),
-            "ip": f"{ip.ip} · {ip.country}" if ip is not None and ip.country else (ip.ip if ip is not None else "")}
+            "ip": ("IP проверяется…" if ip is None else
+                   f"IP {ip.ip} · {ip.country}" if ip.country else f"IP {ip.ip}")}
 
 
 def avail(app) -> List[Dict[str, Any]]:
