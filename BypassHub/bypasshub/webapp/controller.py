@@ -204,6 +204,10 @@ class WebApp:
 
         def done(res):
             states, ip = res
+            for st in states:  # почему сервис недоступен — в журнал (только когда это меняется)
+                prev = self.avail.get(st.name)
+                if not st.ok and st.detail and (prev is None or prev.ok or prev.detail != st.detail):
+                    log.info("%s: %s — %s", st.name, "частично" if st.partial else "недоступен", st.detail)
             self.avail = {st.name: st for st in states}
             if self._route != route:
                 # пока проверяли, VPN подключился или отключился — адрес уже не тот: проверим ещё раз
