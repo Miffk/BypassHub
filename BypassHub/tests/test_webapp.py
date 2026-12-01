@@ -168,3 +168,22 @@ def test_unavailable_service_reason_logged_once(app, caplog):
             jobs[-1](([bad], None))
     lines = [r.getMessage() for r in caplog.records if "Discord" in r.getMessage()]
     assert lines == ["Discord: недоступен — discord.com: таймаут"]
+
+
+def test_butterfly_animations_listed_and_broken_file_skipped():
+    from pathlib import Path
+    from bypasshub.paths import resource_path
+    from bypasshub.webapp import flutter
+    anims = flutter.animations()
+    assert anims and all(a["src"].startswith("../../assets/butterflies") and 0 < a["ms"] <= 15000 for a in anims)
+    assert anims[0]["src"].endswith("/butterflies.png")              # прежние бабочки — первыми
+    data = Path(resource_path("assets/butterflies-2.png")).read_bytes()
+    assert flutter.duration_ms(data) == 3000
+    assert flutter.duration_ms(data[: len(data) // 2]) == 0          # обрезанный (не докачанный) файл не показываем
+    assert flutter.duration_ms(b"not a png") == 0
+
+
+def test_butterflies_toggle(app):
+    assert app.boot()["theme"]["butterflies"] is True and app.boot()["flutter"]
+    app.act("settings", "theme.butterflies", False)
+    assert app.poll("settings")["theme"]["butterflies"] is False

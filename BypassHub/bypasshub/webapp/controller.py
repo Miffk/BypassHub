@@ -339,7 +339,8 @@ class WebApp:
         mode = a.get("mode", "dark")
         if mode == "system":
             mode = PL.system_mode()
-        return {"mode": mode, "accents": PL.normalize_colors(a.get("colors")), "tint": int(a.get("tint", 70))}
+        return {"mode": mode, "accents": PL.normalize_colors(a.get("colors")), "tint": int(a.get("tint", 70)),
+                "butterflies": bool(a.get("butterflies", True))}
 
     def dots(self) -> Dict[str, bool]:
         seen = self.core.settings.get("app", "seen_changelog") or ""
@@ -350,7 +351,9 @@ class WebApp:
 
     def boot(self) -> Dict[str, Any]:
         expanded = self.core.settings.get("ui", "expanded") or []
+        from .flutter import animations
         return {"nav": NAV, "version": __version__, "theme": self.theme(), "dots": self.dots(),
+                "flutter": animations(),
                 "open": {k: True for k in expanded}, "page": "home", "interval": 1500}
 
     def poll(self, page: str) -> Dict[str, Any]:

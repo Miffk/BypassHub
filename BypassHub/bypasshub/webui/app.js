@@ -37,6 +37,7 @@ const App = (() => {
     st.setProperty("--accent-2", a[1] || a[0]);
     st.setProperty("--accent-3", a[2] || a[1] || a[0]);
     st.setProperty("--blob-a", String((t.mode === "light" ? 0.38 : 0.55) * Math.max(0.15, (t.tint ?? 70) / 100)));
+    Flutter.enable(t.butterflies !== false);
   }
 
   function renderNav() {
@@ -208,6 +209,38 @@ const App = (() => {
     if (shift) h.style.setProperty("--tip-dx", `calc(-50% + ${Math.round(shift)}px)`);
   });
 
+  // бабочки в меню: анимации по очереди, с паузой; не играют, пока окно скрыто или они выключены
+  const Flutter = (() => {
+    let list = [], on = false, idx = 0, timer = null;
+    const img = () => $("flutter-img");
+    function stop() { clearTimeout(timer); timer = null; const el = img(); if (el) { el.classList.remove("show"); } }
+    function next(delay) { clearTimeout(timer); timer = setTimeout(play, delay); }
+    function play() {
+      const el = img();
+      if (!on || !list.length || !el) return;
+      if (document.hidden) return next(5000);
+      const a = list[idx++ % list.length];
+      el.onload = () => {
+        el.classList.add("show");
+        timer = setTimeout(() => {
+          el.classList.remove("show");
+          next(22000 + Math.random() * 18000);
+        }, Math.max(1500, a.ms - 900));
+      };
+      el.onerror = () => next(30000);
+      el.src = `${a.src}?t=${Date.now()}`;  // новый адрес — анимация с начала
+    }
+    return {
+      setList(l) { list = Array.isArray(l) ? l : []; },
+      enable(v) {
+        v = !!v;
+        if (v === on) return;
+        on = v;
+        if (on) next(1800); else stop();
+      },
+    };
+  })();
+
   // ------------------------------------------------------------ события
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-page],[data-act],[data-fold],[data-seg] button,[data-local] button,[data-server],[data-hotkey],#support");
@@ -298,6 +331,7 @@ const App = (() => {
     if (!b) return;
     started = true;
     nav = b.nav;
+    Flutter.setList(b.flutter);
     lastDots = b.dots || {};
     theme(b.theme);
     Forms.setOpen(b.open);
