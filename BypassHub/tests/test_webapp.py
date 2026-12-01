@@ -183,7 +183,14 @@ def test_butterfly_animations_listed_and_broken_file_skipped():
     assert flutter.duration_ms(b"not a png") == 0
 
 
-def test_butterflies_toggle(app):
-    assert app.boot()["theme"]["butterflies"] is True and app.boot()["flutter"]
-    app.act("settings", "theme.butterflies", False)
-    assert app.poll("settings")["theme"]["butterflies"] is False
+def test_butterflies_off_by_default_and_choice(app):
+    from bypasshub.webapp import flutter
+    assert app.boot()["theme"]["flutter"] == "off" and app.boot()["flutter"]   # по умолчанию выключены
+    labels = flutter.choice_labels()
+    assert labels[0] == "Выключены" and labels[-1] == "По очереди" and "Крылья" in labels
+    app.act("settings", "theme.flutter", "Крылья")
+    assert app.poll("settings")["theme"]["flutter"] == "butterflies-2"
+    app.act("settings", "theme.flutter", "По очереди")
+    assert app.poll("settings")["theme"]["flutter"] == "all"
+    app.act("settings", "theme.flutter", "Выключены")
+    assert app.poll("settings")["theme"]["flutter"] == "off"

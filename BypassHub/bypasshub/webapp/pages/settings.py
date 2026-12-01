@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ... import APP_NAME, __version__, backup, hotkeys, winutil
 from ... import palette as T
-from .. import ui
+from .. import flutter, ui
 
 MODES = {"dark": "Тёмная", "light": "Светлая", "system": "Как в Windows" if winutil.IS_WINDOWS else "Как в системе"}
 APP_SWITCHES = (("start_minimized", "Запускать свёрнутым в трей"),
@@ -45,7 +45,9 @@ def build(app):
         {"type": "colors", "id": "theme.color", "colors": T.normalize_colors(a.get("colors"))},
         {"type": "slider", "id": "theme.tint", "label": "Свечение фона", "value": int(a.get("tint", 70)), "min": 0,
          "max": 100, "unit": "%"},
-        ui.toggle("theme.butterflies", "Бабочки в меню слева", bool(a.get("butterflies", True))),
+        ui.segmented("theme.flutter", flutter.choice_labels(), flutter.value_to_label(a.get("flutter") or "off"),
+                     "Бабочки в меню слева",
+                     help="Анимация на свободном месте меню слева. Выберите — и она сразу покажется."),
     ], help="Выберите тему и цвета — в них окрасится всё окно: свечение фона, кнопки, переключатели, меню.")]
 
     blocks.append(ui.section("Запуск и окно", [
@@ -351,7 +353,8 @@ def _import(app, _):
 ACTIONS = {
     "theme.mode": _mode, "theme.preset": _preset, "theme.saved": _saved, "theme.save": _theme_save,
     "theme.delete": _theme_delete, "theme.rename": _theme_rename, "theme.rename.do": _theme_rename_do,
-    "theme.butterflies": lambda app, on: app.core.settings.set("appearance", "butterflies", bool(on)),
+    "theme.flutter": lambda app, label: app.core.settings.set("appearance", "flutter",
+                                                             flutter.label_to_value(str(label))),
     "theme.color": _color, "theme.color.add": _color_add, "theme.color.remove": _color_remove, "theme.tint": _tint,
     "autostart": _autostart, "ui.web": _ui_web, "hotkeys.enabled": _hk_enabled, "hotkey.set": _hk_set,
     "hotkey.clear": _hk_clear, "hotkeys.defaults": _hk_defaults,

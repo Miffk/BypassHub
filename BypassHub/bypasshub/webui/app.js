@@ -24,7 +24,7 @@ const App = (() => {
   }
 
   // ------------------------------------------------------------ оформление и меню
-  let lastTheme = "";
+  let lastTheme = "", booted = false;
   function theme(t) {
     if (!t) return;
     const key = JSON.stringify(t);
@@ -37,7 +37,7 @@ const App = (() => {
     st.setProperty("--accent-2", a[1] || a[0]);
     st.setProperty("--accent-3", a[2] || a[1] || a[0]);
     st.setProperty("--blob-a", String((t.mode === "light" ? 0.38 : 0.55) * Math.max(0.15, (t.tint ?? 70) / 100)));
-    Flutter.enable(t.butterflies !== false);
+    Flutter.select(t.flutter, !booted);
   }
 
   function renderNav() {
@@ -211,13 +211,13 @@ const App = (() => {
 
   // бабочки в меню: анимации по очереди, с паузой; не играют, пока окно скрыто или они выключены
   const Flutter = (() => {
-    let list = [], on = false, idx = 0, timer = null;
+    let all = [], list = [], sel = "off", idx = 0, timer = null;
     const img = () => $("flutter-img");
     function stop() { clearTimeout(timer); timer = null; const el = img(); if (el) { el.classList.remove("show"); } }
     function next(delay) { clearTimeout(timer); timer = setTimeout(play, delay); }
     function play() {
       const el = img();
-      if (!on || !list.length || !el) return;
+      if (!list.length || !el) return;
       if (document.hidden) return next(5000);
       const a = list[idx++ % list.length];
       el.onload = () => {
@@ -231,12 +231,15 @@ const App = (() => {
       el.src = `${a.src}?t=${Date.now()}`;  // новый адрес — анимация с начала
     }
     return {
-      setList(l) { list = Array.isArray(l) ? l : []; },
-      enable(v) {
-        v = !!v;
-        if (v === on) return;
-        on = v;
-        if (on) next(1800); else stop();
+      setList(l) { all = Array.isArray(l) ? l : []; },
+      select(v, first) {  // off | all | id анимации
+        v = v || "off";
+        if (v === sel) return;
+        sel = v;
+        stop();
+        list = v === "off" ? [] : v === "all" ? all : all.filter((a) => a.id === v);
+        idx = 0;
+        if (list.length) next(first ? 1800 : 400);  // выбрали в настройках — показать сразу
       },
     };
   })();
@@ -334,6 +337,7 @@ const App = (() => {
     Flutter.setList(b.flutter);
     lastDots = b.dots || {};
     theme(b.theme);
+    booted = true;
     Forms.setOpen(b.open);
     $("brand-badge").innerHTML = icon("bolt");
     $("support").innerHTML = icon("heart") + "<span>Поддержать проект</span>";

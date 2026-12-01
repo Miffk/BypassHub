@@ -340,7 +340,7 @@ class WebApp:
         if mode == "system":
             mode = PL.system_mode()
         return {"mode": mode, "accents": PL.normalize_colors(a.get("colors")), "tint": int(a.get("tint", 70)),
-                "butterflies": bool(a.get("butterflies", True))}
+                "flutter": str(a.get("flutter") or "off")}
 
     def dots(self) -> Dict[str, bool]:
         seen = self.core.settings.get("app", "seen_changelog") or ""

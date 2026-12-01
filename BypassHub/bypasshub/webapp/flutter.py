@@ -12,6 +12,9 @@ from ..log import log
 from ..paths import resource_path
 
 PATTERN = "butterflies*.png"
+NAMES = {"butterflies": "Бабочка", "butterflies-2": "Крылья", "butterflies-3": "Звёздный рой"}
+OFF, ALL = "off", "all"
+OFF_LABEL, ALL_LABEL = "Выключены", "По очереди"
 _cache: Optional[List[Dict[str, object]]] = None
 
 
@@ -54,8 +57,33 @@ def animations() -> List[Dict[str, object]]:
             continue
         if ms > 0:
             # страница лежит в bypasshub/webui — ассеты на два уровня выше (как шрифты)
-            out.append({"src": "../../assets/" + path.name, "ms": min(ms, 15000)})
+            out.append({"id": path.stem, "name": NAMES.get(path.stem, path.stem), "src": "../../assets/" + path.name,
+                        "ms": min(ms, 15000)})
         else:
             log.debug("бабочки: %s — не анимация или файл повреждён", path.name)
     _cache = out
     return out
+
+
+def choice_labels() -> list:
+    """Варианты для переключателя в настройках: «Выключены», названия анимаций, «По очереди»."""
+    names = [str(a["name"]) for a in animations()]
+    return [OFF_LABEL] + names + ([ALL_LABEL] if len(names) > 1 else [])
+
+
+def label_to_value(label: str) -> str:
+    if label == ALL_LABEL:
+        return ALL
+    for a in animations():
+        if a["name"] == label:
+            return str(a["id"])
+    return OFF
+
+
+def value_to_label(value: str) -> str:
+    if value == ALL:
+        return ALL_LABEL
+    for a in animations():
+        if a["id"] == value:
+            return str(a["name"])
+    return OFF_LABEL
