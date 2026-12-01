@@ -71,7 +71,6 @@ DIRECT_SITE_SETS = ["rc-category-ru", "rc-whitelist"]
 DIRECT_IP_SETS = ["rc-direct-ip"]
 RULES_MAX_AGE = 3 * 24 * 3600  # базы обновляются раз в несколько дней
 RU_SUFFIXES = ["ru", "su", "xn--p1ai"]  # .ru, .su, .рф
-ALWAYS_PROXY_IPS = ["1.1.1.1/32", "1.0.0.1/32", "2606:4700:4700::1111/128", "2606:4700:4700::1001/128"]
 
 UTLS_FINGERPRINTS = {"chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random",
                      "randomized"}
@@ -828,9 +827,6 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
         if proxy_sets:
             dns_rules.append({"rule_set": proxy_sets, "server": "dns-remote"})
             route_rules.append({"rule_set": proxy_sets, "outbound": "proxy"})
-        # DNS Cloudflare (1.1.1.1) — всегда через VPN: по нему BypassHub проверяет внешний IP, а браузеры
-        # шлют туда DNS-запросы; в базах «напрямую» эти адреса могут оказаться — тогда IP был бы домашним
-        route_rules.append({"ip_cidr": ALWAYS_PROXY_IPS, "outbound": "proxy"})
         dns_rules.append({"domain_suffix": RU_SUFFIXES, "server": "dns-local"})
         route_rules.append({"domain_suffix": RU_SUFFIXES, "outbound": "direct"})
         site_sets = [t for t in DIRECT_SITE_SETS if t in has]

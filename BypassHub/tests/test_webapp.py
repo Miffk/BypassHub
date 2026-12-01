@@ -154,3 +154,17 @@ def test_public_ip_result_dropped_if_route_changed_meanwhile(app, monkeypatch):
     app._apply_status(ZapretStatus(), TgStatus(), VpnState(running=True, kind="awg"))  # …VPN подключился
     jobs[0](([], netcheck.PublicIp("198.51.100.7", "RU")))
     assert app.ip is None and scheduled == [4.0, 1.0]                    # старый ответ выброшен, проверка заново
+
+
+def test_unavailable_service_reason_logged_once(app, caplog):
+    import logging
+    from bypasshub import netcheck
+    jobs = []
+    app.run = lambda key, fn, done=None, busy="", title="": jobs.append(done) or True
+    bad = netcheck.ServiceState("Discord", False, False, None, "discord.com: таймаут")
+    with caplog.at_level(logging.INFO, logger="bypasshub"):
+        for _ in range(2):
+            app.check_services()
+            jobs[-1](([bad], None))
+    lines = [r.getMessage() for r in caplog.records if "Discord" in r.getMessage()]
+    assert lines == ["Discord: недоступен — discord.com: таймаут"]

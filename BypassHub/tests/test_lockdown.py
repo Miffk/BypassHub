@@ -82,22 +82,6 @@ def test_log_page_shows_lines_and_clear_survives_full_buffer(app):
     assert app.poll("log")["page"]["blocks"][0]["text"] == "after clear"
 
 
-def test_cloudflare_dns_always_via_vpn_before_direct_lists(tmp_path):
-    from bypasshub import vpn
-    sets = {}
-    for tag in vpn.RULE_SETS:
-        f = tmp_path / f"{tag}.srs"
-        f.write_bytes(b"x")
-        sets[tag] = f
-    cfg = vpn.build_config({"type": "direct", "tag": "proxy"}, mode="tun", ru_direct=True, rule_sets=sets)
-    rules = cfg["route"]["rules"]
-    idx = next(i for i, r in enumerate(rules) if r.get("ip_cidr") == vpn.ALWAYS_PROXY_IPS)
-    assert rules[idx]["outbound"] == "proxy"
-    direct_ip = next(i for i, r in enumerate(rules) if r.get("rule_set") == vpn.DIRECT_IP_SETS)
-    direct_ru = next(i for i, r in enumerate(rules) if r.get("domain_suffix") == vpn.RU_SUFFIXES)
-    assert idx < direct_ip and idx < direct_ru
-
-
 def test_vpn_left_running_by_previous_copy_is_reconnected(tmp_path, monkeypatch):
     core = Core(Paths(tmp_path / "data"))
     core.settings.set("vpn", "enabled", True)
@@ -113,3 +97,28 @@ def test_vpn_left_running_by_previous_copy_is_reconnected(tmp_path, monkeypatch)
     core.settings.set("vpn", "enabled", False)
     core._adopt_running_vpn()
     assert started == [1]                      # VPN выключен в настройках — не включаем
+
+
+def test_public_ip_parsers():
+    from bypasshub import netcheck
+    assert netcheck.parse_ip_json('{"ip": "203.0.113.5", "country": "NL"}') == netcheck.PublicIp("203.0.113.5", "NL")
+    assert netcheck.parse_ip_json('{"ip": "203.0.113.5", "country_iso": "de", "country": "Germany"}').country == "DE"
+    assert netcheck.parse_ip_json('{"ip": "203.0.113.5", "country": "Netherlands"}').country == ""
+    assert netcheck.parse_ip_json("<html>") is None and netcheck.parse_ip_json("[]") is None
+    assert netcheck.parse_trace("ip=203.0.113.5\nloc=NL\n") == netcheck.PublicIp("203.0.113.5", "NL")
+    assert all("1.1.1.1" not in url for url, _ in netcheck.IP_SOURCES)
+
+
+def test_public_ip_falls_back_to_next_source(monkeypatch):
+    import io
+    from bypasshub import netcheck
+    asked = []
+
+    def fake_urlopen(req, timeout=0, context=None):
+        asked.append(req.full_url)
+        if "ipinfo" in req.full_url:
+            raise OSError("нет ответа")
+        return io.BytesIO(b'{"ip": "203.0.113.9", "country_iso": "NL"}')
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    assert netcheck.public_ip() == netcheck.PublicIp("203.0.113.9", "NL")
+    assert len(asked) == 2

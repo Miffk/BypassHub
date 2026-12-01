@@ -106,7 +106,14 @@ def check_services(timeout: float = 6.0) -> List[ServiceState]:
 
 # ====================================================================== внешний адрес
 
-TRACE_URL = "https://1.1.1.1/cdn-cgi/trace"
+# Откуда узнаём внешний адрес — по очереди, до первого ответа. Обычные сайты, а не адрес 1.1.1.1:
+# у некоторых VPN-сервисов трафик к 1.1.1.1 идёт своим путём (например, через Россию), и тогда
+# он показывал бы не тот адрес, который видят остальные сайты.
+IP_SOURCES = (
+    ("https://ipinfo.io/json", "json"),            # {"ip": …, "country": "NL"}
+    ("https://ifconfig.co/json", "json"),          # {"ip": …, "country_iso": "NL"}
+    ("https://www.cloudflare.com/cdn-cgi/trace", "trace"),
+)
 
 COUNTRIES = {
     "RU": "Россия", "NL": "Нидерланды", "DE": "Германия", "FI": "Финляндия", "SE": "Швеция", "NO": "Норвегия",
@@ -137,12 +144,33 @@ def parse_trace(text: str) -> Optional[PublicIp]:
     return PublicIp(ip, fields.get("loc", "").strip().upper()) if ip else None
 
 
+def parse_ip_json(text: str) -> Optional[PublicIp]:
+    """Ответ ipinfo.io / ifconfig.co: ip и код страны (country или country_iso)."""
+    import json
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    ip = str(data.get("ip") or "").strip()
+    country = str(data.get("country_iso") or data.get("country") or "").strip().upper()
+    if len(country) != 2:
+        country = ""
+    return PublicIp(ip, country) if ip else None
+
+
 def public_ip(timeout: float = 6.0) -> Optional[PublicIp]:
     """Внешний адрес и страна — какими их видят сайты (через VPN, если он включён). None — не удалось."""
     from urllib.request import Request, urlopen
-    try:
-        with urlopen(Request(TRACE_URL, headers={"User-Agent": "BypassHub"}), timeout=timeout,
-                     context=tlsctx.context()) as resp:
-            return parse_trace(resp.read(4096).decode("utf-8", "replace"))
-    except Exception:
-        return None
+    for url, kind in IP_SOURCES:
+        try:
+            req = Request(url, headers={"User-Agent": "BypassHub", "Accept": "application/json"})
+            with urlopen(req, timeout=timeout, context=tlsctx.context()) as resp:
+                text = resp.read(8192).decode("utf-8", "replace")
+        except Exception:
+            continue
+        ip = parse_ip_json(text) if kind == "json" else parse_trace(text)
+        if ip is not None:
+            return ip
+    return None
