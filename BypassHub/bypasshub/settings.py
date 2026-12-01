@@ -79,6 +79,7 @@ DEFAULTS: Dict[str, Any] = {
         "tint": 70,                # насыщенность фона цветами темы, %
         "saved": [],               # «Мои темы»: [{"name": "Тема 1", "colors": [...]}, ...]
         "butterflies": True,       # анимация бабочек на главном экране
+        "flutter": "off",          # бабочки в меню нового окна: off | all | имя анимации (butterflies, butterflies-2…)
     },
 }
 

@@ -113,6 +113,17 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-item.active .ic { color: #fff; }
 .nav-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: auto; }
 .side-spacer { flex: 1; }
+/* бабочки на свободном месте меню: края растворяются, щелчки проходят сквозь */
+#flutter { position: relative; min-height: 0; margin: 0 -14px; pointer-events: none; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent); }
+/* по всей ширине меню, впритык к краям; сверху и снизу — растворяется */
+#flutter img { position: absolute; left: 0; top: 50%; width: 100%; height: auto; transform: translateY(-50%);
+  opacity: 0; transition: opacity .9s var(--ease);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent); }
+#flutter img.show { opacity: 1; }
+:root[data-theme="light"] #flutter img { filter: drop-shadow(0 0 1px rgba(80, 70, 140, .35)) saturate(1.2); }
 .support .ic { color: #ff375f; }
 .version { text-align: center; color: var(--faint); font-size: 11px; padding-top: 6px; }
 

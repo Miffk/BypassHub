@@ -168,3 +168,29 @@ def test_unavailable_service_reason_logged_once(app, caplog):
             jobs[-1](([bad], None))
     lines = [r.getMessage() for r in caplog.records if "Discord" in r.getMessage()]
     assert lines == ["Discord: недоступен — discord.com: таймаут"]
+
+
+def test_butterfly_animations_listed_and_broken_file_skipped():
+    from pathlib import Path
+    from bypasshub.paths import resource_path
+    from bypasshub.webapp import flutter
+    anims = flutter.animations()
+    assert anims and all(a["src"].startswith("../../assets/butterflies") and 0 < a["ms"] <= 15000 for a in anims)
+    assert anims[0]["src"].endswith("/butterflies.png")              # прежние бабочки — первыми
+    data = Path(resource_path("assets/butterflies-2.png")).read_bytes()
+    assert flutter.duration_ms(data) == 3000
+    assert flutter.duration_ms(data[: len(data) // 2]) == 0          # обрезанный (не докачанный) файл не показываем
+    assert flutter.duration_ms(b"not a png") == 0
+
+
+def test_butterflies_off_by_default_and_choice(app):
+    from bypasshub.webapp import flutter
+    assert app.boot()["theme"]["flutter"] == "off" and app.boot()["flutter"]   # по умолчанию выключены
+    labels = flutter.choice_labels()
+    assert labels[0] == "Выключены" and labels[-1] == "По очереди" and "Крылья" in labels
+    app.act("settings", "theme.flutter", "Крылья")
+    assert app.poll("settings")["theme"]["flutter"] == "butterflies-2"
+    app.act("settings", "theme.flutter", "По очереди")
+    assert app.poll("settings")["theme"]["flutter"] == "all"
+    app.act("settings", "theme.flutter", "Выключены")
+    assert app.poll("settings")["theme"]["flutter"] == "off"
