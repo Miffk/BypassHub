@@ -72,6 +72,13 @@ jobs:
             exit 1
           }
 
+      - name: Smoke test zapret
+        shell: pwsh
+        run: |
+          # zapret, который скачал собранный exe, запускается с аргументами из его стратегий (формат 2.x)
+          $data = Join-Path $env:RUNNER_TEMP "bh-data"
+          python tools/zapret_smoke.py $data
+
       - uses: actions/upload-artifact@v4
         with:
           name: BypassHub-windows

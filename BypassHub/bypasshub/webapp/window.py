@@ -94,10 +94,21 @@ class WindowApp(WebApp):
         except Exception as exc:
             log.debug("hide: %r", exc)
 
+    def _on_resized(self, width: int, height: int) -> None:
+        """Размер окна — чтобы в следующий раз открыться таким же (свёрнутое и меньше минимума не запоминаем)."""
+        if width >= MIN_SIZE[0] and height >= MIN_SIZE[1]:
+            self._size = [int(width), int(height)]
+
+    def _save_size(self) -> None:
+        size = getattr(self, "_size", None)
+        if size and size != self.core.settings.get("app", "window_size"):
+            self.core.settings.set("app", "window_size", size)
+
     def quit(self) -> None:
         if self._quitting:
             return
         self._quitting = True
+        self._save_size()
         log.info("Выход из BypassHub")
         self.stop()
         try:
@@ -120,6 +131,7 @@ class WindowApp(WebApp):
         if self._quitting:
             return True
         if self.core.settings.get("app", "close_to_tray") and self.tray is not None:
+            self._save_size()
             threading.Thread(target=self.hide_window, daemon=True).start()
             return False
         threading.Thread(target=self.quit, daemon=True).start()
@@ -305,9 +317,15 @@ def run(core: Core, start_minimized: bool = False) -> int:
     hidden = bool(start_minimized and app.tray is not None)
     app.shown = not hidden
     bg = "#f2f2f6" if app.theme()["mode"] == "light" else "#07080b"
-    app.window = webview.create_window(APP_NAME, url=index.as_uri(), js_api=Api(app), width=1180, height=800,
-                                       min_size=(980, 660), hidden=hidden, background_color=bg, text_select=False)
+    width, height = initial_size(core.settings.get("app", "window_size"), _screen_size(webview, gui))
+    app._size = [width, height]
+    app.window = webview.create_window(APP_NAME, url=index.as_uri(), js_api=Api(app), width=width, height=height,
+                                       min_size=MIN_SIZE, hidden=hidden, background_color=bg, text_select=False)
     app.window.events.closing += app._on_closing
+    try:
+        app.window.events.resized += app._on_resized
+    except Exception as exc:
+        log.debug("размер окна: %r", exc)
     log.info("Интерфейс: HTML (pywebview %s, %s)", _pywebview_version(), gui)
     storage = core.paths.root / "webview"
     try:
@@ -420,3 +438,53 @@ def _pywebview_version() -> str:
         return version("pywebview")
     except Exception:
         return "?"
+
+
+# ---------------------------------------------------------------------- размер окна
+DEFAULT_SIZE = (1260, 900)   # всё на главной видно сразу, без прокрутки
+MIN_SIZE = (980, 660)
+
+
+def initial_size(saved, screen):
+    """Размер окна при запуске: как при прошлом закрытии, иначе DEFAULT_SIZE — но не больше экрана
+    (место под панель задач и заголовок окна оставляем)."""
+    try:
+        w, h = (int(saved[0]), int(saved[1])) if saved and len(saved) == 2 else DEFAULT_SIZE
+    except (TypeError, ValueError):
+        w, h = DEFAULT_SIZE
+    if screen:
+        sw, sh = screen
+        w = min(w, int(sw * 0.94))
+        h = min(h, int(sh * 0.9))
+    return max(MIN_SIZE[0], w), max(MIN_SIZE[1], h)
+
+
+def _screen_size(webview, gui):
+    """Рабочая область главного экрана (в тех же единицах, что и размер окна); None — не удалось узнать."""
+    try:
+        if gui == "qt":
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+            screen = app.primaryScreen() if app else None
+            if screen is None:
+                return None
+            geo = screen.availableGeometry()
+            return geo.width(), geo.height()
+        if winutil.IS_WINDOWS:
+            # рабочая область (экран без панели задач) и масштаб Windows: размер окна pywebview задаётся
+            # в «логических» точках (при масштабе 150% окно 1260×900 занимает 1890×1350 точек экрана)
+            import ctypes
+            from ctypes import wintypes
+            rect = wintypes.RECT()
+            if not ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+                return None
+            hdc = ctypes.windll.user32.GetDC(0)
+            try:
+                dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88) or 96  # LOGPIXELSX
+            finally:
+                ctypes.windll.user32.ReleaseDC(0, hdc)
+            scale = dpi / 96.0
+            return int((rect.right - rect.left) / scale), int((rect.bottom - rect.top) / scale)
+    except Exception as exc:
+        log.debug("размер экрана: %r", exc)
+    return None

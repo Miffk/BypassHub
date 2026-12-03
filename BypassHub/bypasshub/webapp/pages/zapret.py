@@ -19,10 +19,14 @@ if winutil.IS_LINUX:
                  "администратора — один раз за сеанс). «Служба systemd» — обход работает сам с момента включения "
                  "компьютера, без BypassHub и без пароля.")
 else:
-    MODE_LABELS = {"process": "Программа (winws.exe)", "service": "Служба Windows"}
-    ENGINE, ENGINE_INFO = "winws.exe", "(winws.exe + WinDivert)"
-    MODE_HINT = ("«Программа» — winws.exe работает, пока запущен BypassHub. «Служба Windows» — как Install "
+    MODE_LABELS = {"process": "Программа (winws)", "service": "Служба Windows"}
+    ENGINE, ENGINE_INFO = "winws", "(winws + WinDivert)"
+    MODE_HINT = ("«Программа» — winws работает, пока запущен BypassHub. «Служба Windows» — как Install "
                  "Service в service.bat: обход работает сам с момента включения ПК.")
+
+# YouTube WS (zapret 2.x): как пункт меню service.bat
+YOUTUBE_WS_LABELS = {"disabled": "Выключен", "ws-fake": "WS Fake", "ws-disorder": "WS Disorder",
+                     "ws-disorder2": "WS Disorder 2"}
 
 
 def _versions(app):
@@ -99,6 +103,15 @@ def build(app):
     ], help="Обход для игр и других сервисов на портах TCP/UDP выше 1023. Включайте, только если не работает игра.",
         collapsible=True, key="zapret.game",
         note=GAME_LABELS.get(gf.mode, "").lower() if gf.mode != "disabled" else "выключен"))
+
+    if installed and zm.v2 and not winutil.IS_LINUX:
+        ws = zm.youtube_ws_mode()
+        blocks.append(ui.section("YouTube WS", [
+            ui.segmented("youtube.ws", list(YOUTUBE_WS_LABELS.values()), YOUTUBE_WS_LABELS.get(ws, ws), "Режим"),
+        ], help="Новое в zapret 2.0: отдельный обход для видеосерверов YouTube (googlevideo.com) — уменьшает "
+                "окно TCP, чтобы провайдер не замедлял видео. По умолчанию — «WS Disorder». Если видео стало "
+                "грузиться хуже, попробуйте другой режим или выключите.",
+            collapsible=True, key="zapret.youtube_ws", note=YOUTUBE_WS_LABELS.get(ws, ws).lower()))
 
     ipset = zm.ipset_status() if installed else ""
     blocks.append(ui.section("IPSet Filter", [
@@ -251,6 +264,15 @@ def _game_save(app, form):
     app.core.zapret.save_game_filter(GameFilter(mode, tcp, udp))
     app.apply_zapret("Game Filter")
     return ui.done("Game Filter сохранён", clear=["game.tcp", "game.udp"])
+
+
+def _youtube_ws(app, label):
+    mode = next((k for k, v in YOUTUBE_WS_LABELS.items() if v == label), None)
+    if mode is None:
+        return ui.error("Неизвестный режим YouTube WS")
+    app.core.zapret.set_youtube_ws_mode(mode)
+    app.apply_zapret("YouTube WS")
+    return {}
 
 
 def _ipset(app, mode):
@@ -413,6 +435,7 @@ def _tests(app, _):
 
 
 ACTIONS = {
+    "youtube.ws": _youtube_ws,
     "strategy": _strategy, "mode": _mode, "apps": _apps_check, "apps.apply": _apps_apply, "learn": _learn,
     "learn.clear": _learn_clear, "game.save": _game_save, "ipset": _ipset, "ipset.update": _ipset_update,
     "list.tab": _list_tab, "list.save": _list_save, "hosts.check": _hosts_check, "hosts.apply": _hosts_apply,

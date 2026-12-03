@@ -207,12 +207,13 @@ def run_diagnostics(zapret_root: Path) -> List[Check]:
         pass
 
     # WinDivert без winws
-    if not _proc_running("winws.exe") and winutil.service_state("WinDivert") in ("RUNNING", "STOP_PENDING"):
+    if not (_proc_running("winws.exe") or _proc_running("winws2.exe")) \
+            and winutil.service_state("WinDivert") in ("RUNNING", "STOP_PENDING"):
         winutil.service_stop_delete("WinDivert")
         if winutil.service_state("WinDivert") is None:
-            out.append(Check(OK, "Служба WinDivert работала без winws.exe — удалена"))
+            out.append(Check(OK, "Служба WinDivert работала без winws — удалена"))
         else:
-            out.append(Check(ERROR, "WinDivert работает без winws.exe и не удаляется. "
+            out.append(Check(ERROR, "WinDivert работает без winws и не удаляется. "
                                     "Проверьте, не использует ли его другой обход (GoodbyeDPI и т.п.)"))
 
     found = conflicting_services()
