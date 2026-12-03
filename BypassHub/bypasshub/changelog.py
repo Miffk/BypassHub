@@ -16,6 +16,10 @@ class Release(NamedTuple):
 
 
 CHANGES: List[Release] = [
+    Release("1.18.1", "03.12.2026", [
+        "Zapret 2.0 и в Linux: BypassHub ставит его вместе с новым движком nfqws2 (из zapret2) — той версии, "
+        "что подходит к стратегиям Flowseal. Настройка «YouTube WS» теперь есть и в Linux.",
+    ]),
     Release("1.18.0", "03.12.2026", [
         "Zapret 2.0: BypassHub ставит и обновляет новую версию — с новым движком winws2 и новыми стратегиями. "
         "Ваши списки, Game Filter, IPSet и выбранная стратегия переносятся.",

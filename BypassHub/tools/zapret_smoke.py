@@ -1,8 +1,9 @@
-"""Проверка в сборке (Windows): zapret, который скачал собранный BypassHub, запускается с аргументами,
+"""Проверка в сборке (Windows и Linux): zapret, который скачал собранный BypassHub, запускается с аргументами,
 которые BypassHub собрал из его стратегий. Нужна, когда у zapret меняется формат стратегий (как в 2.0):
 winws/winws2 с неверными параметрами сразу завершается с ошибкой.
 
-Запуск: python tools/zapret_smoke.py <папка данных BypassHub>   (с правами администратора — WinDivert)
+Запуск: python tools/zapret_smoke.py <папка данных BypassHub>   (с правами администратора — WinDivert;
+в Linux — от root: nfqws/nfqws2 подключается к очереди NFQUEUE)
 """
 from __future__ import annotations
 
@@ -22,10 +23,11 @@ DLL_INIT_FAILED = 0xC0000142  # Windows не смог загрузить про�
 
 
 def run(zm: ZapretManager, strategy: str, seconds: float = 4.0, retry: bool = True) -> str:
-    args = zm.build_args(strategy)
+    from bypasshub import winutil
+    argv = zm.linux_launch(strategy)[0] if winutil.IS_LINUX else [str(zm.winws)] + zm.build_args(strategy)
     log = zm.root.parent / "zapret-smoke.log"
     with open(log, "wb") as out:
-        proc = subprocess.Popen([str(zm.winws)] + args, cwd=str(zm.bin), stdout=out, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(argv, cwd=str(zm.bin), stdout=out, stderr=subprocess.STDOUT)
     time.sleep(seconds)
     alive = proc.poll() is None
     if alive:

@@ -187,6 +187,13 @@ jobs:
           cat "$RUNNER_TEMP/tg.log" || true
           [ $ok -eq 0 ] || { echo "::error::tg-ws-proxy не открыл порт"; exit 1; }
 
+      - name: Smoke test zapret
+        run: |
+          # zapret 2.x в Linux: nfqws2, который скачал собранный BypassHub, запускается с аргументами из стратегий
+          data="$RUNNER_TEMP/bh-data"
+          sudo modprobe nfnetlink_queue || true
+          sudo -E env "PATH=$PATH" python tools/zapret_smoke.py "$data"
+
       - uses: actions/upload-artifact@v4
         with:
           name: BypassHub-linux

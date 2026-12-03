@@ -104,7 +104,7 @@ def build(app):
         collapsible=True, key="zapret.game",
         note=GAME_LABELS.get(gf.mode, "").lower() if gf.mode != "disabled" else "выключен"))
 
-    if installed and zm.v2 and not winutil.IS_LINUX:
+    if installed and zm.v2:
         ws = zm.youtube_ws_mode()
         blocks.append(ui.section("YouTube WS", [
             ui.segmented("youtube.ws", list(YOUTUBE_WS_LABELS.values()), YOUTUBE_WS_LABELS.get(ws, ws), "Режим"),

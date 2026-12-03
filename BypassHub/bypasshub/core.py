@@ -778,16 +778,58 @@ class Core:
         log.info("nfqws %s скачан", rel.version)
         return dest, rel.version
 
+    def _fetch_nfqws2(self, required: Optional[int], cb) -> Optional[Tuple[Path, str]]:
+        """Linux, zapret 2.x: nfqws2 из релизов bol-van/zapret2 — самый новый, чей движок подходит к Lua-скриптам
+        этой версии Flowseal (одинаковая NFQWS2_COMPAT_VER). None — оставить установленный."""
+        installed = self.zapret.nfqws_version().splitlines() if self.zapret.v2 else []
+        try:
+            releases = github.list_releases(zapret.NFQWS2_REPO, 10)
+        except Exception as exc:
+            if installed and (required is None or installed[1:2] == [str(required)]):
+                log.warning("nfqws2: не удалось проверить обновления (%s), оставляю установленный", exc)
+                return None
+            raise RuntimeError(f"не удалось скачать nfqws2 для Linux: {exc}") from None
+        for rel in releases:
+            if installed and installed[0] == rel.version and installed[1:2] == [str(required)]:
+                return None  # уже стоит нужный
+            try:
+                asset = rel.asset(zapret.nfqws_asset(rel.tag, v2=True))
+            except Exception:
+                continue
+            archive = self.paths.downloads / asset.name
+            github.download(asset.url, archive, cb, asset.sha256)
+            try:
+                compat = zapret.archive_lua_compat(archive)
+                if required is not None and compat != required:
+                    log.info("nfqws2 %s: другая версия движка (%s, нужна %s) — беру более раннюю",
+                             rel.version, compat, required)
+                    continue
+                dest = self.paths.downloads / zapret.NFQWS2
+                zapret.extract_nfqws(archive, dest, zapret.NFQWS2)
+            finally:
+                archive.unlink(missing_ok=True)
+            log.info("nfqws2 %s скачан", rel.version)
+            return dest, f"{rel.version}\n{compat if compat is not None else ''}"
+        raise RuntimeError(f"нет подходящего nfqws2 в релизах {zapret.NFQWS2_REPO} "
+                           f"(Lua-скриптам zapret нужна версия движка {required})")
+
     def _install_zapret(self, rel: github.Release, cb) -> None:
         if winutil.IS_LINUX and zapret.major_version(rel.version) > zapret.LINUX_MAX_MAJOR:
-            raise RuntimeError(f"zapret {rel.version} в Linux пока не поддерживается — выберите версию 1.x")
+            raise RuntimeError(f"zapret {rel.version} в Linux пока не поддерживается — выберите более раннюю версию")
         name = f"zapret-discord-youtube-{rel.tag}.zip"
         if name not in rel.assets:  # в старых релизах архив мог называться иначе
             name = next((n for n in rel.assets if n.lower().endswith(".zip") and "zapret" in n.lower()), name)
         asset = rel.asset(name)
         zip_path = self.paths.downloads / asset.name
-        nfqws = self._fetch_nfqws(cb) if winutil.IS_LINUX else None
         github.download(asset.url, zip_path, cb, asset.sha256)
+        nfqws = None
+        if winutil.IS_LINUX:
+            try:
+                v2, required = zapret.zip_engine(zip_path)
+                nfqws = self._fetch_nfqws2(required, cb) if v2 else self._fetch_nfqws(cb)
+            except Exception:
+                zip_path.unlink(missing_ok=True)
+                raise
         try:
             strategy = self.zapret.install_release(zip_path, self.strategy, self.zapret_mode, nfqws=nfqws)
         finally:
