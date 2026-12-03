@@ -193,9 +193,10 @@ h2 { font: 600 14px "Inter", sans-serif; letter-spacing: -0.1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .hero-body { flex: 1; min-width: 0; position: relative; }
-.hero-top { display: flex; justify-content: space-between; align-items: center; }
+.hero-top { display: flex; justify-content: flex-start; align-items: baseline; gap: 8px; }
+.hero-top .timer:not(:empty)::before { content: "·"; margin-right: 8px; color: var(--faint); }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: var(--muted); text-transform: uppercase; }
-.timer { font: 600 12px "Inter", sans-serif; color: var(--muted); font-variant-numeric: tabular-nums; }
+.timer { font: 600 11px "Inter", sans-serif; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .2px; }
 .hero-status { font: 700 31px/1.15 "Inter Display", "Inter", sans-serif; letter-spacing: -0.8px; margin: 6px 0 8px; }
 .hero.on .hero-status { background: linear-gradient(90deg, var(--green), color-mix(in srgb, var(--green) 60%, var(--accent-2)));
   -webkit-background-clip: text; background-clip: text; color: transparent; }
