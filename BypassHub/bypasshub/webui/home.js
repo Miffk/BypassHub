@@ -9,7 +9,10 @@ window.Home = (() => {
   const html = () => `
     <header class="page-head">
       <div><h1>Главная</h1><p class="summary" id="summary"></p></div>
-      <button class="btn" data-act="check" id="check">${icon("refresh")}Проверить</button>
+      <div class="head-right">
+        <button class="upd-pill" id="upd-pill" data-page="updates"></button>
+        <button class="btn" data-act="check" id="check">${icon("refresh")}Проверить</button>
+      </div>
     </header>
     <section class="card hero" id="hero">
       <button class="power" data-act="vpn" aria-label="Включить или выключить VPN"><span class="ring"></span>
@@ -20,19 +23,14 @@ window.Home = (() => {
         <div class="hero-server" id="hero-server"></div>
         <div class="chips" id="chips"></div>
       </div>
-      <div class="spark" id="spark"></div>
-    </section>
-    <div class="grid rows">
-      <div class="col">
-        <section class="card tile" id="tile-zapret" data-act="zapret"></section>
-        <section class="card tile" id="tile-tg" data-act="tg"></section>
+      <div class="mini-powers">
+        <button class="mini" id="mini-zapret" data-act="zapret" aria-label="Включить или выключить Zapret"></button>
+        <button class="mini" id="mini-tg" data-act="tg" aria-label="Включить или выключить TG WS Proxy"></button>
       </div>
-      <section class="card servers">
-        <div class="card-head"><h2>Серверы</h2>
-          <button class="btn small" data-act="ping" id="ping">Проверить пинг</button></div>
-        <div class="server-list" id="servers"></div>
-      </section>
-      <section class="card quick">
+    </section>
+    <div class="grid mid">
+      <div class="col">
+        <section class="card quick">
           <h2>Быстрые настройки VPN</h2>
           <label class="switch-row"><span>Российское — напрямую</span>
             <input type="checkbox" class="switch" data-toggle="ru_direct" id="q-ru"></label>
@@ -42,12 +40,19 @@ window.Home = (() => {
             <input type="checkbox" class="switch" data-toggle="strict" id="q-strict"
               data-confirm-on="Строгий режим: пока VPN выключен, интернет будет закрыт для всех программ, кроме BypassHub и локальной сети. Он откроется, когда вы включите VPN или закроете BypassHub.&#10;&#10;Включить?"></label>
         </section>
-      <section class="card speed" id="speed"></section>
+        <section class="card speed" id="speed"></section>
+      </div>
+      <section class="card servers">
+        <div class="card-head"><h2>Серверы</h2>
+          <button class="btn small" data-act="ping" id="ping">Проверить пинг</button></div>
+        <div class="server-list" id="servers"></div>
+      </section>
     </div>
-    <div class="grid bottom">
-      <section class="card avail"><h2>Доступность</h2><div class="avail-row" id="avail"></div></section>
-      <section class="card updates" id="updates"></section>
-    </div>`;
+    <section class="card avail"><h2>Доступность</h2>
+      <div class="avail-row"><div class="avail-svcs" id="avail"></div>
+        <div class="status-tile" id="st-zapret" data-page="zapret"></div>
+        <div class="status-tile" id="st-tg" data-page="tg"></div></div>
+    </section>`;
 
   function hero(v) {
     const el = document.getElementById("hero");
@@ -60,24 +65,8 @@ window.Home = (() => {
     morph(document.getElementById("chips"), v.on && !v.busy
       ? (v.chips || []).map((c) => `<span class="chip">${c === "kill switch" ? icon("lock") : ""}${esc(c)}</span>`).join("")
       : `<p class="hint">${esc(v.hint || "Нажмите на кнопку, чтобы подключиться")}</p>`);
-    morph(document.getElementById("spark"), v.on && v.history && v.history.length > 2 ? spark(v.history) : "");
     since = v.on && !v.busy && v.since ? v.since : null;
     tick();
-  }
-
-  function spark(data) {
-    const w = 180, h = 64, max = Math.max(...data) * 1.15, min = Math.min(...data) * 0.85 || 0;
-    const pts = data.map((d, i) => [i * (w / (data.length - 1)), h - ((d - min) / (max - min || 1)) * h]);
-    const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
-    const avg = Math.round(data.reduce((a, b) => a + b, 0) / data.length);
-    const last = pts[pts.length - 1];
-    return `<div class="lbl"><span>Задержка</span><span>в среднем <b>${avg} мс</b></span></div>
-    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="var(--accent-2)" stop-opacity=".45"/><stop offset="1" stop-color="var(--accent-2)" stop-opacity="0"/>
-    </linearGradient></defs><path d="${line} L${w} ${h} L0 ${h} Z" fill="url(#sg)"/>
-    <path d="${line}" fill="none" stroke="var(--accent-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${last[0]}" cy="${last[1]}" r="4" fill="var(--accent-2)"/>
-    <circle cx="${last[0]}" cy="${last[1]}" r="9" fill="var(--accent-2)" opacity=".2"/></svg>`;
   }
 
   function tick() {
@@ -89,14 +78,22 @@ window.Home = (() => {
     t.textContent = `подключено ${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(sec % 60)}`;
   }
 
-  function tile(id, title, ic, t) {
+  function mini(id, title, t) {
+    const el = document.getElementById(id);
+    el.classList.toggle("on", !!t.on && !t.warn);
+    el.classList.toggle("warn", !!t.warn);
+    el.classList.toggle("busy", !!t.busy);
+    el.disabled = !!t.busy;
+    morph(el, `<span class="mini-core">${icon("power")}</span><span class="mini-label">${title}</span>`);
+  }
+
+  function statusTile(id, title, ic, t, sub) {
     const el = document.getElementById(id);
     el.classList.toggle("on", !!t.on);
-    el.classList.toggle("busy", !!t.busy);
     morph(el, `<div class="squircle">${icon(ic)}</div>
-      <div class="tile-body"><div class="tile-title">${title}</div>
-        <div class="state ${t.warn ? "warn" : ""}"><i></i>${esc(t.status)}</div><div class="sub">${esc(t.sub)}</div></div>
-      <input type="checkbox" class="switch" ${t.on ? "checked" : ""} ${t.busy ? "disabled" : ""} tabindex="-1">`);
+      <div class="st-body"><div class="st-title">${title}</div>
+        <div class="state ${t.warn ? "warn" : ""}"><i></i>${esc(t.status)}</div>
+        <div class="sub" title="${esc(sub)}">${esc(sub)}</div></div>`);
   }
 
   function servers(list) {
@@ -154,20 +151,18 @@ window.Home = (() => {
     morph(document.getElementById("avail"), items.map((a) => {
       const pct = a.ms == null ? (a.state === "part" ? 45 : a.state === "bad" ? 8 : 0) : Math.max(8, 100 - a.ms / 4);
       return `<div class="svc ${a.state}"><div class="squircle">${icon(a.icon)}</div>
-        <div style="flex:1;min-width:0"><div class="n">${esc(a.name)}</div>
-        <div class="s">${label[a.state] || "—"}${a.ms != null ? " · " + Math.round(a.ms) + " мс" : ""}</div>
+        <div style="flex:1;min-width:0"><div class="n"><span>${esc(a.name)}</span>${a.ms != null ? `<small>${Math.round(a.ms)} мс</small>` : ""}</div>
+        <div class="s">${label[a.state] || "—"}</div>
         <div class="bar"><span style="width:${pct}%"></span></div></div></div>`;
     }).join(""));
   }
 
   function updates(u) {
     const pending = u.pending || [];
-    morph(document.getElementById("updates"), `<h2>Обновления</h2>
-      <div class="ver">BypassHub ${esc(u.version)}</div>
-      <div class="note"><i style="${pending.length ? "background:var(--yellow)" : ""}"></i>${
-        pending.length ? "Доступно: " + pending.map(esc).join(", ") : esc(u.note || "Всё актуально")}</div>
-      <div class="row">${pending.length ? `<button class="btn small primary" data-act="update_all">${icon("download")}Обновить</button>` : ""}
-        <button class="btn small" data-page="updates">Открыть</button></div>`);
+    const el = document.getElementById("upd-pill");
+    el.classList.toggle("pending", pending.length > 0);
+    el.title = pending.length ? "Открыть обновления" : `BypassHub ${u.version || ""}`;
+    morph(el, `<i></i>${pending.length ? "Доступно: " + pending.map(esc).join(", ") : esc(u.note || "Всё актуально")}`);
   }
 
   function render(s) {
@@ -181,8 +176,11 @@ window.Home = (() => {
     ping.disabled = !!s.pinging;
     ping.textContent = s.pinging ? "Проверка…" : "Проверить пинг";
     hero(s.vpn);
-    tile("tile-zapret", "Zapret", "shield", s.zapret);
-    tile("tile-tg", "TG WS Proxy", "send", s.tg);
+    mini("mini-zapret", "Zapret", s.zapret);
+    mini("mini-tg", "TG прокси", s.tg);
+    // в плитках внизу — без повторов заголовка: «Стратегия general (ALT9)» → «general (ALT9)»
+    statusTile("st-zapret", "Стратегия", "shield", s.zapret, (s.zapret.sub || "").replace(/^Стратегия\s+/, ""));
+    statusTile("st-tg", "Прокси", "send", s.tg, (s.tg.sub || "").replace(/^Прокси\s+/, ""));
     document.getElementById("q-ru").checked = !!s.quick.ru;
     document.getElementById("q-ks").checked = !!s.quick.ks;
     const strict = document.getElementById("q-strict");
