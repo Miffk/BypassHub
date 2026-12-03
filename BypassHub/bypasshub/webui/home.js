@@ -31,6 +31,11 @@ window.Home = (() => {
     </div>
     </div>
     <div class="grid mid">
+      <section class="card servers">
+        <div class="card-head"><h2>Серверы</h2>
+          <button class="btn small" data-act="ping" id="ping">Проверить пинг</button></div>
+        <div class="server-list" id="servers"></div>
+      </section>
       <div class="col">
         <section class="card quick">
           <h2>Быстрые настройки VPN</h2>
@@ -44,11 +49,6 @@ window.Home = (() => {
         </section>
         <section class="card speed" id="speed"></section>
       </div>
-      <section class="card servers">
-        <div class="card-head"><h2>Серверы</h2>
-          <button class="btn small" data-act="ping" id="ping">Проверить пинг</button></div>
-        <div class="server-list" id="servers"></div>
-      </section>
     </div>
     <section class="card avail"><h2>Доступность</h2>
       <div class="avail-row"><div class="avail-svcs" id="avail"></div>
