@@ -318,10 +318,12 @@ def _multiport_chunks(ranges: List[Tuple[int, int]]) -> List[str]:
     return chunks
 
 
-def firewall_script(tcp: str, udp: str, qnum: int = QNUM) -> str:
+def firewall_script(tcp: str, udp: str, qnum: int = QNUM, v2: bool = False) -> str:
     """Сценарий sh с командами up/down: пакеты первых секунд соединений на портах стратегии
-    уходят в очередь nfqws. Сначала nftables, если его нет — iptables (iptables-nft)."""
+    уходят в очередь nfqws. Сначала nftables, если его нет — iptables (iptables-nft).
+    v2 — для nfqws2 (zapret 2.x): пакетов больше и входящие UDP тоже, как в config.default zapret2."""
     t, u = merge_ports(tcp), merge_ports(udp)
+    t_out, t_in, u_out, u_in = (20, 10, 5, 3) if v2 else (6, 3, 6, 0)
     mark = f"0x{DESYNC_MARK:08x}"
     nft = [f"table inet {FW_TABLE} {{",
            "  chain post {",
@@ -329,15 +331,17 @@ def firewall_script(tcp: str, udp: str, qnum: int = QNUM) -> str:
            '    oifname "lo" accept',
            f"    meta mark & {mark} != 0 accept"]
     if t:
-        nft.append(f"    tcp dport {{ {_nft_ports(t)} }} ct original packets 1-6 queue num {qnum} bypass")
+        nft.append(f"    tcp dport {{ {_nft_ports(t)} }} ct original packets 1-{t_out} queue num {qnum} bypass")
     if u:
-        nft.append(f"    udp dport {{ {_nft_ports(u)} }} ct original packets 1-6 queue num {qnum} bypass")
+        nft.append(f"    udp dport {{ {_nft_ports(u)} }} ct original packets 1-{u_out} queue num {qnum} bypass")
     nft += ["  }",
             "  chain pre {",
             "    type filter hook prerouting priority filter; policy accept;",
             '    iifname "lo" accept']
     if t:
-        nft.append(f"    tcp sport {{ {_nft_ports(t)} }} ct reply packets 1-3 queue num {qnum} bypass")
+        nft.append(f"    tcp sport {{ {_nft_ports(t)} }} ct reply packets 1-{t_in} queue num {qnum} bypass")
+    if u and u_in:
+        nft.append(f"    udp sport {{ {_nft_ports(u)} }} ct reply packets 1-{u_in} queue num {qnum} bypass")
     nft += ["  }", "}"]
 
     ipt_up: List[str] = []
@@ -346,16 +350,16 @@ def firewall_script(tcp: str, udp: str, qnum: int = QNUM) -> str:
                    f'  "$ipt" -t mangle -A {chain} -{"o" if hook == "POSTROUTING" else "i"} lo -j RETURN']
         if hook == "POSTROUTING":
             ipt_up.append(f'  "$ipt" -t mangle -A {chain} -m mark --mark {mark}/{mark} -j RETURN')
-            protos = (("tcp", t), ("udp", u))
-            direction, conn, side = "original", "1:6", "--dports"
+            protos = (("tcp", t, t_out), ("udp", u, u_out))
+            direction, side = "original", "--dports"
         else:
-            protos = (("tcp", t),)
-            direction, conn, side = "reply", "1:3", "--sports"
-        for proto, ranges in protos:
+            protos = (("tcp", t, t_in),) + ((("udp", u, u_in),) if u_in else ())
+            direction, side = "reply", "--sports"
+        for proto, ranges, count in protos:
             for chunk in _multiport_chunks(ranges):
                 ipt_up.append(f'  "$ipt" -t mangle -A {chain} -p {proto} -m multiport {side} {chunk} '
                               f'-m connbytes --connbytes-dir={direction} --connbytes-mode=packets '
-                              f'--connbytes {conn} -j NFQUEUE --queue-num {qnum} --queue-bypass')
+                              f'--connbytes 1:{count} -j NFQUEUE --queue-num {qnum} --queue-bypass')
         ipt_up.append(f'  "$ipt" -t mangle -I {hook} -j {chain}')
     ipt_down = []
     for chain, hook in ((FW_CHAIN + "_POST", "POSTROUTING"), (FW_CHAIN + "_PRE", "PREROUTING")):
@@ -759,7 +763,8 @@ def _h_zapret_fw(args: Dict[str, Any], uid: int, gid: int) -> Dict[str, Any]:
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     script = RUN_DIR / "zapret-fw.sh"
     if action == "up":
-        script.write_text(firewall_script(str(args.get("tcp") or ""), str(args.get("udp") or "")), encoding="utf-8")
+        script.write_text(firewall_script(str(args.get("tcp") or ""), str(args.get("udp") or ""),
+                                          v2=bool(args.get("v2"))), encoding="utf-8")
     elif not script.exists():
         script.write_text(firewall_script("", ""), encoding="utf-8")
     p = subprocess.run(["/bin/sh", str(script), action], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

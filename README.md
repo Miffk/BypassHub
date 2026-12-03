@@ -91,7 +91,8 @@ TG WS Proxy и тот же VPN с раздельным туннелирован�
 - Обновление файла `hosts`, диагностика (поиск конфликтующих служб, очистка кэша Discord), тест стратегий, удаление служб.
 - **Выбор версии zapret**: если новая версия работает у вас хуже, можно поставить одну из прошлых и закрепить её.
 - **Zapret 2.0** (движок winws2 и стратегии на Lua) — ставится и обновляется так же, как прежние версии; есть его новая
-  настройка **«YouTube WS»** — отдельный обход для видео YouTube. В Linux пока используется zapret 1.x.
+  настройка **«YouTube WS»** — отдельный обход для видео YouTube. В Linux zapret 2.0 работает на nfqws2
+  из [zapret2](https://github.com/bol-van/zapret2) — BypassHub скачивает подходящую версию сам.
 
 ### TG WS Proxy — все настройки в одном окне
 
@@ -293,7 +294,7 @@ chmod +x BypassHub-linux-x86_64
 | | Windows | Linux |
 |---|---|---|
 | Окно | движок Edge WebView2 (встроен в Windows 10/11) | QtWebEngine — уже внутри файла BypassHub, ставить ничего не нужно |
-| Zapret | winws.exe + WinDivert | **nfqws** из [bol-van/zapret](https://github.com/bol-van/zapret) + правила nftables (или iptables). Стратегии, списки и фейки — те же, из zapret-discord-youtube |
+| Zapret | winws2.exe (zapret 2.0; раньше winws.exe) + WinDivert | **nfqws2** из [bol-van/zapret2](https://github.com/bol-van/zapret2) (для zapret 1.x — nfqws из [bol-van/zapret](https://github.com/bol-van/zapret)) + правила nftables (или iptables). Стратегии, списки и фейки — те же, из zapret-discord-youtube |
 | Режим «служба» | служба Windows | служба **systemd** `bypasshub-zapret` — обход работает с момента включения компьютера, без BypassHub и без пароля |
 | TG WS Proxy | TgWsProxy.exe | официальные исходники того же релиза; прокси запускается встроенным Python BypassHub, без окна и значка в трее |
 | VPN VLESS / Hysteria2 | sing-box | sing-box; «Системный прокси» прописывается в настройки KDE Plasma и GNOME |
@@ -488,7 +489,7 @@ C:\ProgramData\BypassHub\
 - Права администратора нужны только для zapret (драйвер WinDivert), служб Windows, файла `hosts`, правила брандмауэра
   и сетевого адаптера VPN.
 - В Linux окно работает от имени пользователя, а действия с правами root выполняет помощник, которого запускает
-  pkexec: он принимает только свои команды (правила перехвата, запуск nfqws и sing-box из папки BypassHub, `/etc/hosts`,
+  pkexec: он принимает только свои команды (правила перехвата, запуск nfqws/nfqws2 и sing-box из папки BypassHub, `/etc/hosts`,
   служба `bypasshub-zapret`) и завершается вместе с окном.
 
 ## Сборка из исходников

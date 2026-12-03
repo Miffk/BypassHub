@@ -36,7 +36,8 @@ def run_linux_diagnostics(zapret_root: Path) -> List[Check]:
     zm = ZapretManager(zapret_root, zapret_root)
     out: List[Check] = [Check(OK, f"zapret установлен в: {zapret_root}")]
     if zm.winws.exists() and os.access(zm.winws, os.X_OK):
-        out.append(Check(OK, f"nfqws найден ({zm.nfqws_version() or 'версия неизвестна'})"))
+        ver = (zm.nfqws_version().splitlines() or [""])[0]
+        out.append(Check(OK, f"{zm.winws.name} найден ({ver or 'версия неизвестна'})"))
     else:
         out.append(Check(ERROR, "nfqws не найден — нажмите «Проверить сейчас» во вкладке «Обновления»"))
     if linux.which("nft"):

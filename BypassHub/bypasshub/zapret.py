@@ -41,6 +41,11 @@ IPSET_NONE_MARK = "203.0.113.113/32"
 NFQWS_REPO = "bol-van/zapret"
 NFQWS = "nfqws"
 NFQWS_VERSION_FILE = "nfqws.version"
+# zapret 2.x (Flowseal 2.0+): nfqws2 из релизов bol-van/zapret2 — тот же движок, что winws2 в Windows
+NFQWS2_REPO = "bol-van/zapret2"
+NFQWS2 = "nfqws2"
+NFQWS2_VERSION_FILE = "nfqws2.version"
+_COMPAT_RE = re.compile(r"NFQWS2_COMPAT_VER_REQUIRED\s*=\s*(\d+)")
 LINUX_UNIT = "bypasshub-zapret.service"
 LINUX_FW_SCRIPT = linux.ETC_DIR / "zapret-fw.sh"
 LINUX_HOSTS_BACKUP = linux.ETC_DIR / "hosts.bak"
@@ -85,8 +90,14 @@ def major_version(version: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-# zapret 2.x в Linux пока не поддерживается: нужен nfqws2 из bol-van/zapret2, а не nfqws
-LINUX_MAX_MAJOR = 1
+# zapret в Linux: 1.x — nfqws, 2.x — nfqws2 (bol-van/zapret2); более новые — пока не поддерживаются
+LINUX_MAX_MAJOR = 2
+
+
+def lua_compat(text: str) -> Optional[int]:
+    """Какую версию совместимости движка (NFQWS2_COMPAT_VER) требуют Lua-скрипты zapret2."""
+    m = _COMPAT_RE.search(text or "")
+    return int(m.group(1)) if m else None
 
 # Домены программ, к которым обход можно не применять. winws работает на уровне
 # сетевых пакетов и не знает, какой программе они принадлежат, поэтому
@@ -250,9 +261,9 @@ def to_nfqws_args(args: List[str]) -> Tuple[List[str], str, str]:
             if not eq and i + 1 < len(args) and not args[i + 1].startswith("--"):
                 value = args[i + 1]
                 i += 1
-            if key == "--wf-tcp":
+            if key in ("--wf-tcp", "--wf-tcp-out"):
                 tcp.append(value)
-            elif key == "--wf-udp":
+            elif key in ("--wf-udp", "--wf-udp-out"):
                 udp.append(value)
             else:
                 log.debug("nfqws: параметр %s есть только в Windows — пропущен", key)
@@ -263,9 +274,9 @@ def to_nfqws_args(args: List[str]) -> Tuple[List[str], str, str]:
     return out, ",".join(tcp), ",".join(udp)
 
 
-def nfqws_asset(tag: str) -> str:
-    """Самый маленький архив релиза bol-van/zapret, в котором есть nfqws для Linux."""
-    return f"zapret-{tag}-openwrt-embedded.tar.gz"
+def nfqws_asset(tag: str, v2: bool = False) -> str:
+    """Самый маленький архив релиза bol-van/zapret (zapret2), в котором есть nfqws (nfqws2) для Linux."""
+    return f"zapret2-{tag}-openwrt-embedded.tar.gz" if v2 else f"zapret-{tag}-openwrt-embedded.tar.gz"
 
 
 def nfqws_member_dir() -> str:
@@ -273,9 +284,32 @@ def nfqws_member_dir() -> str:
             "arm": "linux-arm"}.get(linux.machine(), "linux-x86_64")
 
 
-def extract_nfqws(archive: Path, dest: Path) -> None:
-    """Достаёт binaries/<платформа>/nfqws из архива релиза bol-van/zapret."""
-    want = f"/binaries/{nfqws_member_dir()}/{NFQWS}"
+def zip_engine(zip_path: Path) -> Tuple[bool, Optional[int]]:
+    """Релиз Flowseal: (zapret 2.x — есть bin/winws2.exe, какую версию движка требуют его Lua-скрипты)."""
+    with zipfile.ZipFile(zip_path) as zf:
+        names = zf.namelist()
+        v2 = any(n.replace("\\", "/").endswith("bin/" + WINWS2) for n in names)
+        lib = next((n for n in names if n.replace("\\", "/").endswith("lua/zapret-lib.lua")), None)
+        compat = lua_compat(zf.read(lib).decode("utf-8", errors="replace")) if lib else None
+    return v2, compat
+
+
+def archive_lua_compat(archive: Path) -> Optional[int]:
+    """Версия совместимости из lua/zapret-lib.lua(.gz) архива zapret2 — какой у его nfqws2 движок."""
+    import gzip
+    with tarfile.open(archive) as tf:
+        for m in tf.getmembers():
+            if m.isfile() and m.name.endswith(("/lua/zapret-lib.lua", "/lua/zapret-lib.lua.gz")):
+                data = tf.extractfile(m).read()
+                if m.name.endswith(".gz"):
+                    data = gzip.decompress(data)
+                return lua_compat(data.decode("utf-8", errors="replace"))
+    return None
+
+
+def extract_nfqws(archive: Path, dest: Path, name: str = NFQWS) -> None:
+    """Достаёт binaries/<платформа>/nfqws (nfqws2) из архива релиза bol-van/zapret (zapret2)."""
+    want = f"/binaries/{nfqws_member_dir()}/{name}"
     with tarfile.open(archive) as tf:
         member = next((m for m in tf.getmembers() if m.isfile() and ("/" + m.name).endswith(want)), None)
         if member is None:
@@ -374,10 +408,17 @@ class ZapretManager:
 
     @property
     def winws(self) -> Path:
-        """Программа обхода: winws2.exe (zapret 2.x) или winws.exe, в Linux — nfqws."""
+        """Программа обхода: winws2.exe (zapret 2.x) или winws.exe, в Linux — nfqws2 или nfqws."""
         if winutil.IS_LINUX:
-            return self.bin / NFQWS
+            return self.bin / (NFQWS2 if self.v2 else NFQWS)
         return self.bin / (WINWS2 if self.v2 else WINWS1)
+
+    def lua_compat(self) -> Optional[int]:
+        """Какую версию движка zapret2 требуют Lua-скрипты этой версии zapret (None — не zapret 2.x)."""
+        try:
+            return lua_compat((self.lua / "zapret-lib.lua").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return None
 
     @property
     def engine_name(self) -> str:
@@ -385,7 +426,7 @@ class ZapretManager:
 
     @property
     def nfqws_version_file(self) -> Path:
-        return self.bin / NFQWS_VERSION_FILE
+        return self.bin / (NFQWS2_VERSION_FILE if self.v2 else NFQWS_VERSION_FILE)
 
     def nfqws_version(self) -> str:
         try:
@@ -486,7 +527,8 @@ class ZapretManager:
         args, tcp, udp = to_nfqws_args(self.build_args(strategy))
         # nfqws после запуска сбрасывает права root; списки и фейки лежат в папке пользователя
         uid, gid = os.getuid(), os.getgid()
-        return [str(self.winws), f"--qnum={linux.QNUM}", f"--uid={uid}:{gid}"] + args, tcp, udp
+        extra = [f"--chdir={self.bin}"] if self.v2 else []
+        return [str(self.winws), f"--qnum={linux.QNUM}", f"--uid={uid}:{gid}"] + extra + args, tcp, udp
 
     def command_line(self, strategy: str) -> str:
         if winutil.IS_LINUX:
@@ -691,7 +733,7 @@ class ZapretManager:
     # ---------------------------------------------------------- статус
     def _is_own(self, exe: str) -> bool:
         return (winutil.same_path(exe, self.winws)
-                or (winutil.IS_LINUX and winutil.same_path(exe, linux.LIB_DIR / NFQWS)))
+                or (winutil.IS_LINUX and winutil.same_path(exe, linux.LIB_DIR / self.winws.name)))
 
     def status(self) -> ZapretStatus:
         st = ZapretStatus(installed=self.is_installed(), version=self.local_version())
@@ -790,7 +832,7 @@ class ZapretManager:
             self._linux_service_remove()
         self.kill_winws()
         h = linux.helper()
-        res = h.call("zapret_fw", action="up", tcp=tcp, udp=udp)
+        res = h.call("zapret_fw", action="up", tcp=tcp, udp=udp, v2=self.v2)
         if res["rc"] != 0:
             raise RuntimeError("Не удалось настроить перехват пакетов для nfqws:\n" + res["out"].strip())
         self.winws_log.parent.mkdir(parents=True, exist_ok=True)
@@ -860,10 +902,10 @@ class ZapretManager:
         self._linux_service_remove()
         h = linux.helper()
         # служба запускается от root при загрузке — её программа и сценарий лежат в папках root
-        argv[0] = h.call("install_bin", src=str(self.winws), name=NFQWS)
-        h.call("write_file", path=str(LINUX_FW_SCRIPT), text=linux.firewall_script(tcp, udp), mode=0o755)
+        argv[0] = h.call("install_bin", src=str(self.winws), name=self.winws.name)
+        h.call("write_file", path=str(LINUX_FW_SCRIPT), text=linux.firewall_script(tcp, udp, v2=self.v2), mode=0o755)
         fw = f"/bin/sh {LINUX_FW_SCRIPT}"
-        unit = linux.unit_text("BypassHub: zapret (nfqws)", argv, pre=[f"{fw} up"], post=[f"{fw} down"],
+        unit = linux.unit_text(f"BypassHub: zapret ({self.winws.name})", argv, pre=[f"{fw} up"], post=[f"{fw} down"],
                                comment=f"strategy: {Path(strategy).stem}")
         log.info("Установка службы zapret: %s", strategy)
         h.call("write_file", path=str(linux.UNIT_DIR / LINUX_UNIT), text=unit)
@@ -1026,12 +1068,13 @@ class ZapretManager:
         (new.utils / "check_updates.enabled").unlink(missing_ok=True)  # обновлениями занимается BypassHub
         if nfqws is not None:
             new.bin.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(nfqws[0], new.bin / NFQWS)
-            os.chmod(new.bin / NFQWS, 0o755)
+            engine = new.bin / (NFQWS2 if new.v2 else NFQWS)
+            shutil.copyfile(nfqws[0], engine)
+            os.chmod(engine, 0o755)
             new.nfqws_version_file.write_text(nfqws[1], encoding="utf-8")
-        if winutil.IS_LINUX and not (new.bin / NFQWS).exists():
+        if winutil.IS_LINUX and not (new.bin / (NFQWS2 if new.v2 else NFQWS)).exists():
             shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError("нет nfqws для Linux — не удалось скачать его из релизов bol-van/zapret")
+            raise RuntimeError("нет движка zapret для Linux — не удалось скачать его из релизов bol-van")
 
         if self.root.exists():
             self.remove_services()
@@ -1104,7 +1147,7 @@ def _migrate_user_data(old: ZapretManager, new: ZapretManager) -> None:
         if src.exists():
             shutil.copyfile(src, new.lists / name)
     # nfqws (Linux) в релизе Flowseal нет — переносим прежний
-    for name in (NFQWS, NFQWS_VERSION_FILE):
+    for name in (NFQWS, NFQWS_VERSION_FILE, NFQWS2, NFQWS2_VERSION_FILE):
         src = old.bin / name
         if src.exists() and not (new.bin / name).exists():
             new.bin.mkdir(parents=True, exist_ok=True)
