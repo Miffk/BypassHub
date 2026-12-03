@@ -1,4 +1,6 @@
 """zapret 2.x (Flowseal 2.0+): winws2.exe, стратегии на Lua, YouTube WS; в Linux — остаёмся на 1.x."""
+from pathlib import Path
+
 import pytest
 
 from bypasshub import github, winutil, zapret
@@ -212,7 +214,10 @@ def test_firewall_counts_for_nfqws2():
 
 
 def test_linux_v2_launch(tmp_path, monkeypatch):
+    import os
     monkeypatch.setattr(winutil, "IS_LINUX", True)
+    monkeypatch.setattr(os, "getuid", lambda: 1000, raising=False)   # тест идёт и в Windows, где их нет
+    monkeypatch.setattr(os, "getgid", lambda: 1000, raising=False)
     root = tmp_path / "zapret"
     (root / "bin").mkdir(parents=True)
     (root / "lua").mkdir()
@@ -223,7 +228,7 @@ def test_linux_v2_launch(tmp_path, monkeypatch):
     z = ZapretManager(root, tmp_path / "w.log")
     assert z.v2 and z.winws.name == "nfqws2" and z.is_installed()
     argv, tcp, udp = z.linux_launch("general.bat")
-    assert argv[0].endswith("/bin/nfqws2") and f"--chdir={z.bin}" in argv     # фейки (blobs.lua) — из bin
+    assert Path(argv[0]).name == "nfqws2" and f"--chdir={z.bin}" in argv and "--uid=1000:1000" in argv     # фейки (blobs.lua) — из bin
     assert tcp == "80,443,12" and udp == "443,12"
     assert not any(a.startswith("--wf-") for a in argv) and "--name=GooglevideoWS" in argv
     assert all("\\" not in a for a in argv if a.startswith("--lua-init=@"))
