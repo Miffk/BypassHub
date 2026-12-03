@@ -383,3 +383,24 @@ h2 { font: 600 14px "Inter", sans-serif; letter-spacing: -0.1px; }
 .grid.rows > .quick, .grid.rows > .speed { display: flex; flex-direction: column; }
 .grid.rows > .quick { justify-content: space-between; }
 .grid.rows > .speed .speed-chart { flex: 1 1 auto; min-height: 40px; height: 0; }
+
+/* невысокое окно (ноутбук, масштаб Windows 125%): всё на главной — без прокрутки */
+@media (max-height: 820px) {
+  .content { padding-top: 16px; padding-bottom: 14px; gap: 10px; }
+  h1 { font-size: 26px; }
+  .summary { margin-top: 3px; }
+  .hero { min-height: 0; padding-top: 12px; padding-bottom: 12px; }
+  .mini-col, .grid, .top-row { gap: 10px; }
+  .mini { padding-top: 8px; padding-bottom: 8px; }
+  .mini-core { width: 48px; height: 48px; }
+  .card { padding-top: 12px; padding-bottom: 12px; }
+  .switch-row { padding: 3px 0; }
+  .grid.mid .speed .speed-chart { height: 38px; margin: 4px 0 2px; }
+  .avail-row { margin-top: 8px; }
+  .svc, .status-tile { padding-top: 8px; padding-bottom: 8px; }
+}
+@media (max-height: 700px) {
+  .hero-status { font-size: 26px; margin: 2px 0 4px; }
+  .chips { margin-top: 8px; }
+  .server { padding-top: 6px; padding-bottom: 6px; }
+}

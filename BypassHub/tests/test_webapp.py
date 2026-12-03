@@ -194,3 +194,12 @@ def test_butterflies_off_by_default_and_choice(app):
     assert app.poll("settings")["theme"]["flutter"] == "all"
     app.act("settings", "theme.flutter", "Выключены")
     assert app.poll("settings")["theme"]["flutter"] == "off"
+
+
+def test_initial_window_size():
+    from bypasshub.webapp.window import DEFAULT_SIZE, MIN_SIZE, initial_size
+    assert initial_size([], (1920, 1040)) == DEFAULT_SIZE                 # 1080p, масштаб 100% — всё сразу видно
+    assert initial_size([], (1536, 824)) == (1260, 741)                   # 1080p, масштаб 125% — по экрану
+    assert initial_size([1500, 950], (2560, 1400)) == (1500, 950)         # как при прошлом закрытии
+    assert initial_size([1500, 950], (1366, 728)) == (1284, MIN_SIZE[1])  # но не больше экрана
+    assert initial_size(["x"], None) == DEFAULT_SIZE and initial_size([10, 10], None) == MIN_SIZE
