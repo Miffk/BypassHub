@@ -636,11 +636,32 @@ class Core:
                 rel = github.Release(zapret.REPO, ver, f"https://github.com/{zapret.REPO}/releases/tag/{ver}")
             except Exception:
                 return UpdateInfo("zapret", "Zapret", installed, "", None, str(exc))
+        if winutil.IS_LINUX and zapret.major_version(rel.version) > zapret.LINUX_MAX_MAJOR:
+            # zapret 2.x — другой движок (nfqws2), в Linux его пока нет: остаёмся на последней 1.x
+            older = self._linux_zapret_release()
+            if older is None:
+                return UpdateInfo("zapret", "Zapret", installed, "", None,
+                                  f"zapret {rel.version} в Linux пока не поддерживается")
+            if not getattr(self, "_zapret2_noted", False):
+                self._zapret2_noted = True
+                log.info("Zapret %s в Linux пока не поддерживается (нужен другой движок) — остаётся %s",
+                         rel.version, older.version)
+            rel = older
         return UpdateInfo("zapret", "Zapret", installed, rel.version, rel)
 
+    def _linux_zapret_release(self) -> Optional[github.Release]:
+        """Самая новая версия zapret, которая работает в Linux (1.x)."""
+        for rel in github.list_releases(zapret.REPO, 30):
+            if zapret.major_version(rel.version) <= zapret.LINUX_MAX_MAJOR:
+                return rel
+        return None
+
     def zapret_versions(self) -> List[github.Release]:
-        """Версии zapret для выбора вручную: последние релизы, новые первыми."""
-        return github.list_releases(zapret.REPO, 20)
+        """Версии zapret для выбора вручную: последние релизы, новые первыми (в Linux — только 1.x)."""
+        releases = github.list_releases(zapret.REPO, 30)
+        if winutil.IS_LINUX:
+            releases = [r for r in releases if zapret.major_version(r.version) <= zapret.LINUX_MAX_MAJOR]
+        return releases[:20]
 
     def zapret_install_version(self, rel: github.Release, latest: bool,
                                progress: Optional[ProgressCb] = None) -> None:
@@ -758,6 +779,8 @@ class Core:
         return dest, rel.version
 
     def _install_zapret(self, rel: github.Release, cb) -> None:
+        if winutil.IS_LINUX and zapret.major_version(rel.version) > zapret.LINUX_MAX_MAJOR:
+            raise RuntimeError(f"zapret {rel.version} в Linux пока не поддерживается — выберите версию 1.x")
         name = f"zapret-discord-youtube-{rel.tag}.zip"
         if name not in rel.assets:  # в старых релизах архив мог называться иначе
             name = next((n for n in rel.assets if n.lower().endswith(".zip") and "zapret" in n.lower()), name)
@@ -878,6 +901,10 @@ class Core:
 
     def restore_state(self) -> None:
         self.update_learner()
+        if winutil.IS_WINDOWS:  # кто «съедает» сетевые ресурсы Windows — в журнал, пока интернет ещё есть
+            from .netwatch import NetWatch
+            self.netwatch = NetWatch()
+            self.netwatch.start()
         try:
             self.vpn_off_after_boot()
         except Exception as exc:

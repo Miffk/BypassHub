@@ -65,6 +65,29 @@ FAKE_TARGETS = {
 
 GAME_MODES = ("disabled", "all", "tcp", "udp")
 
+# zapret 2.x (Flowseal 2.0+): движок winws2.exe и стратегии на Lua вместо winws.exe
+WINWS1, WINWS2 = "winws.exe", "winws2.exe"
+_ENGINE_RE = re.compile(r"winws2?\.exe", re.IGNORECASE)
+
+# «YouTube WS» (zapret 2.x, service.bat :youtube_ws_status): режим → (действия для ClientHello, доп. параметр)
+YOUTUBE_WS_MODES: Dict[str, Tuple[str, str]] = {
+    "disabled": ("", ""),
+    "ws-fake": ("--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 "
+                "--lua-desync=multidisorder:pos=1,midsld:ip_id=zero", "--blob=gz:0x00000000"),
+    "ws-disorder": ("--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero", ""),
+    "ws-disorder2": ("--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero", ""),
+}
+YOUTUBE_WS_DEFAULT = "ws-disorder"   # так в service.bat, если файла настройки ещё нет
+
+
+def major_version(version: str) -> int:
+    m = re.match(r"\s*v?(\d+)", version or "")
+    return int(m.group(1)) if m else 0
+
+
+# zapret 2.x в Linux пока не поддерживается: нужен nfqws2 из bol-van/zapret2, а не nfqws
+LINUX_MAX_MAJOR = 1
+
 # Домены программ, к которым обход можно не применять. winws работает на уровне
 # сетевых пакетов и не знает, какой программе они принадлежат, поэтому
 # «исключение программы» = исключение её доменов (list-exclude-user.txt).
@@ -96,6 +119,8 @@ def _join_continuations(text: str) -> List[str]:
     lines: List[str] = []
     buf = ""
     for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if buf and not raw.strip():
+            continue  # пустые строки внутри команды «^» (так записаны стратегии zapret 2.x) — пропускаем
         if raw.endswith("^") and not raw.endswith("^^"):
             buf += raw[:-1]
             continue
@@ -173,19 +198,31 @@ def split_cmd_args(text: str) -> List[str]:
 _SET_RE = re.compile(r'^\s*set\s+"([^=]+)=(.*)"\s*$', re.IGNORECASE)
 
 
+def strategy_engine(bat_text: str) -> str:
+    """Какой программой запускается стратегия: winws.exe (zapret 1.x) или winws2.exe (2.x); "" — не найдено."""
+    for line in _join_continuations(bat_text):
+        low = line.lstrip().lower()
+        if low.startswith("::") or low.startswith("rem "):
+            continue
+        m = _ENGINE_RE.search(line)
+        if m and not _SET_RE.match(line):
+            return m.group(0).lower()
+    return ""
+
+
 def parse_strategy(bat_text: str, variables: Dict[str, str]) -> List[str]:
-    """Возвращает аргументы winws.exe из .bat-стратегии."""
+    """Возвращает аргументы winws.exe / winws2.exe из .bat-стратегии."""
     env = dict(variables)
     for line in _join_continuations(bat_text):
         m = _SET_RE.match(line)
-        if m and "winws.exe" not in line.lower():
+        if m and not _ENGINE_RE.search(line):
             env[m.group(1).strip()] = expand_vars(m.group(2), env)
             continue
+        found = _ENGINE_RE.search(line)
         low = line.lower()
-        pos = low.find("winws.exe")
-        if pos == -1 or line.lstrip().startswith("::") or low.lstrip().startswith("rem "):
+        if found is None or line.lstrip().startswith("::") or low.lstrip().startswith("rem "):
             continue
-        rest = line[pos + len("winws.exe"):]
+        rest = line[found.end():]
         if rest.startswith('"'):
             rest = rest[1:]
         missing: List[str] = []
@@ -193,7 +230,7 @@ def parse_strategy(bat_text: str, variables: Dict[str, str]) -> List[str]:
         if missing:
             log.warning("В стратегии не заданы переменные: %s", ", ".join(sorted(set(missing))))
         return split_cmd_args(expanded)
-    raise ValueError("в файле стратегии не найден запуск winws.exe")
+    raise ValueError("в файле стратегии не найден запуск winws.exe / winws2.exe")
 
 
 def to_nfqws_args(args: List[str]) -> Tuple[List[str], str, str]:
@@ -327,9 +364,20 @@ class ZapretManager:
         return self.root / "utils"
 
     @property
+    def lua(self) -> Path:
+        return self.root / "lua"
+
+    @property
+    def v2(self) -> bool:
+        """zapret 2.x: движок winws2.exe и стратегии на Lua."""
+        return (self.bin / WINWS2).exists()
+
+    @property
     def winws(self) -> Path:
-        """Программа обхода: winws.exe, в Linux — nfqws."""
-        return self.bin / (NFQWS if winutil.IS_LINUX else "winws.exe")
+        """Программа обхода: winws2.exe (zapret 2.x) или winws.exe, в Linux — nfqws."""
+        if winutil.IS_LINUX:
+            return self.bin / NFQWS
+        return self.bin / (WINWS2 if self.v2 else WINWS1)
 
     @property
     def engine_name(self) -> str:
@@ -373,17 +421,64 @@ class ZapretManager:
             "~dp0": root,
             "BIN": str(self.bin) + os.sep,
             "LISTS": str(self.lists) + os.sep,
+            "LUA": str(self.lua) + os.sep,
         }
         v.update(self.load_game_filter().variables())
+        v.update(self.youtube_ws_variables())
         return v
 
-    def build_args(self, strategy: str) -> List[str]:
-        path = self.root / strategy
-        raw = path.read_bytes()
+    # ---------------------------------------------------------- YouTube WS (zapret 2.x)
+    @property
+    def youtube_ws_file(self) -> Path:
+        return self.utils / "youtube_ws.enabled"
+
+    def youtube_ws_mode(self) -> str:
         try:
-            text = raw.decode("utf-8")
+            text = self.youtube_ws_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return YOUTUBE_WS_DEFAULT
+        for line in text.splitlines():
+            key, _, value = line.strip().partition("=")
+            if key.strip().lower() == "mode" and value.strip().lower() in YOUTUBE_WS_MODES:
+                return value.strip().lower()
+        return "disabled"  # как service.bat: непонятное значение — выключено
+
+    def set_youtube_ws_mode(self, mode: str) -> None:
+        if mode not in YOUTUBE_WS_MODES:
+            raise ValueError(mode)
+        self.utils.mkdir(parents=True, exist_ok=True)
+        self.youtube_ws_file.write_text(f"mode={mode}\n", encoding="utf-8")
+        log.info("Zapret: YouTube WS — %s", mode)
+
+    def youtube_ws_variables(self) -> Dict[str, str]:
+        """%YoutubeWSOptions% и %YoutubeWSProfile% как в service.bat, но с полными путями к Lua —
+        чтобы они находились и у службы, которая запускается не из папки bin."""
+        mode = self.youtube_ws_mode()
+        if not self.v2 or mode == "disabled":
+            return {"YoutubeWSOptions": "", "YoutubeWSProfile": ""}
+        actions, extra = YOUTUBE_WS_MODES[mode]
+        lua = str(self.lua) + os.sep
+        options = (f'--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@"{lua}wssize-compensate.lua" '
+                   f'--lua-init=@"{lua}wssize-retry.lua"' + (f" {extra}" if extra else ""))
+        profile = ("--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all "
+                   "--in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x "
+                   f"--lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello {actions} --new")
+        return {"YoutubeWSOptions": options, "YoutubeWSProfile": profile}
+
+    def _strategy_text(self, strategy: str) -> str:
+        raw = (self.root / strategy).read_bytes()
+        try:
+            return raw.decode("utf-8")
         except UnicodeDecodeError:
-            text = raw.decode("cp866", errors="replace")
+            return raw.decode("cp866", errors="replace")
+
+    def build_args(self, strategy: str) -> List[str]:
+        text = self._strategy_text(strategy)
+        if not winutil.IS_LINUX:
+            engine = strategy_engine(text)
+            if engine and engine != self.winws.name.lower():
+                raise RuntimeError(f"Стратегия {strategy} написана для {engine}, а в этой версии zapret — "
+                                   f"{self.winws.name}. Выберите другую стратегию.")
         return parse_strategy(text, self.variables())
 
     def linux_launch(self, strategy: str) -> Tuple[List[str], str, str]:
@@ -677,7 +772,7 @@ class ZapretManager:
         if self._proc.poll() is not None:
             tail = self._read_log_tail()
             self._proc = None
-            raise RuntimeError(f"winws.exe завершился сразу после запуска.\n{tail}")
+            raise RuntimeError(f"{self.winws.name} завершился сразу после запуска.\n{tail}")
 
     def _start_process_linux(self, strategy: str) -> None:
         self._check_ready(strategy)
@@ -707,6 +802,10 @@ class ZapretManager:
 
     def kill_winws(self) -> None:
         procs = winutil.find_processes(self.engine_name)
+        if winutil.IS_WINDOWS:
+            other = WINWS1 if self.engine_name.lower() == WINWS2 else WINWS2
+            procs += [p for p in winutil.find_processes(other)
+                      if p.exe and winutil.same_path(Path(p.exe).parent, self.bin)]
         if winutil.IS_LINUX:  # чужой nfqws (например, zapret из пакета) не трогаем
             procs = [p for p in procs if p.exe and winutil.same_path(p.exe, self.winws)]
         for p in procs:
@@ -726,7 +825,10 @@ class ZapretManager:
             self._install_service_linux(strategy)
             return
         self._check_ready(strategy)
-        cmdline = self.command_line(strategy)
+        args = self.build_args(strategy)
+        if self.v2:
+            args = ["--chdir"] + args  # служба стартует не из папки bin, а фейки и Lua winws2 ищет рядом с собой
+        cmdline = subprocess.list2cmdline([str(self.winws)] + args)
         self.kill_winws()
         winutil.service_stop_delete(SERVICE_NAME)
         self.enable_tcp_timestamps()
@@ -898,7 +1000,7 @@ class ZapretManager:
         src = _find_zapret_root(staging_tmp)
         if src is None:
             shutil.rmtree(staging_tmp, ignore_errors=True)
-            raise RuntimeError("в архиве не найден bin/winws.exe")
+            raise RuntimeError("в архиве не найден bin/winws.exe или bin/winws2.exe")
         shutil.move(str(src), str(staging))
         shutil.rmtree(staging_tmp, ignore_errors=True)
 
@@ -975,10 +1077,12 @@ def _flush_dns_linux() -> None:
 
 
 def _find_zapret_root(base: Path) -> Optional[Path]:
-    if (base / "bin" / "winws.exe").exists():
+    def ok(d: Path) -> bool:
+        return any((d / "bin" / exe).exists() for exe in (WINWS1, WINWS2))
+    if ok(base):
         return base
     for child in base.iterdir():
-        if child.is_dir() and (child / "bin" / "winws.exe").exists():
+        if child.is_dir() and ok(child):
             return child
     return None
 
@@ -999,12 +1103,20 @@ def _migrate_user_data(old: ZapretManager, new: ZapretManager) -> None:
             shutil.copy2(src, new.bin / name)
     if old.game_filter_file.exists():
         shutil.copyfile(old.game_filter_file, new.game_filter_file)
+    if old.youtube_ws_file.exists():
+        shutil.copyfile(old.youtube_ws_file, new.youtube_ws_file)
     results = old.utils / "test results"
     if results.is_dir():
         shutil.copytree(results, new.utils / "test results", dirs_exist_ok=True)
     # собственные стратегии пользователя
+    new_engine = WINWS2 if new.v2 else WINWS1
     for bat in old.root.glob("*.bat"):
         if not (new.root / bat.name).exists():
+            engine = strategy_engine(old._strategy_text(bat.name))
+            if not winutil.IS_LINUX and engine and engine != new_engine:
+                log.warning("Стратегия %s написана для %s — в новой версии zapret она не работает, не переношу",
+                            bat.name, engine)
+                continue
             shutil.copyfile(bat, new.root / bat.name)
             log.info("Перенесена пользовательская стратегия %s", bat.name)
     # режим IPSet

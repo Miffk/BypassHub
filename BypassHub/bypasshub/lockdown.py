@@ -131,6 +131,8 @@ FWPM_FILTER_FLAG_PERSISTENT = 0x1
 FWPM_SUBLAYER_FLAG_PERSISTENT = 0x1
 FWP_E_FILTER_NOT_FOUND = 0x80320003
 FWP_E_SUBLAYER_NOT_FOUND = 0x80320007
+FWP_E_ALREADY_EXISTS = 0x80320009
+FWP_E_IN_USE = 0x8032000A        # на подуровень ещё ссылаются фильтры другого сеанса
 
 
 def _key(name: str, layer: str) -> str:
@@ -151,7 +153,12 @@ def _win_delete(w: Any) -> None:
             if code and (code & 0xFFFFFFFF) != FWP_E_FILTER_NOT_FOUND:
                 K._check(code, f"удалить фильтр «{name}»")
     code = w._fw.FwpmSubLayerDeleteByKey0(w.handle, ctypes_ref(K.GUID.of(SUBLAYER_KEY)))
-    if code and (code & 0xFFFFFFFF) != FWP_E_SUBLAYER_NOT_FOUND:
+    code &= 0xFFFFFFFF
+    if code == FWP_E_IN_USE:
+        # в подуровне ещё разрешение «BypassHub открыт» другой копии (например, --unlock-internet при открытом
+        # окне): блокирующих фильтров уже нет, а пустой подуровень ничего не закрывает — уберётся в следующий раз
+        log.debug("сверхстрогий режим: подуровень WFP ещё занят — оставляю пустым")
+    elif code and code != FWP_E_SUBLAYER_NOT_FOUND:
         K._check(code, "удалить подуровень WFP")
 
 
@@ -173,7 +180,9 @@ def _win_install(exe: Path) -> None:
             sl.displayData.name = "BypassHub: сверхстрогий режим"
             sl.flags = FWPM_SUBLAYER_FLAG_PERSISTENT
             sl.weight = 0xFFFE
-            K._check(w._fw.FwpmSubLayerAdd0(w.handle, ctypes_ref(sl), None), "подуровень WFP")
+            code = w._fw.FwpmSubLayerAdd0(w.handle, ctypes_ref(sl), None)
+            if (code & 0xFFFFFFFF) != FWP_E_ALREADY_EXISTS:  # остался пустым (см. _win_delete) — используем его
+                K._check(code, "подуровень WFP")
             lan4, lan6 = _split_ips(LAN_V4 + LAN_V6)
             loop = w._cond(K.COND_FLAGS, K.FWP_MATCH_FLAGS_ALL_SET, K.FWP_UINT32,
                            uint32=K.FWP_CONDITION_FLAG_IS_LOOPBACK)
@@ -289,6 +298,7 @@ def install(exe: Optional[Path] = None) -> None:
     """Поставить (или обновить) постоянную блокировку и сразу «отодвинуть» её — BypassHub открыт."""
     with _lock:
         if winutil.IS_WINDOWS:
+            _close_runtime()  # своё разрешение ссылается на подуровень — иначе его не пересоздать
             _win_install(exe or self_exe())
         elif winutil.IS_LINUX:
             _linux_install()
@@ -319,14 +329,19 @@ def open_runtime() -> None:
             _linux_open()
 
 
+def _close_runtime() -> None:
+    global _runtime
+    if _runtime is not None:
+        _runtime.close()
+        _runtime = None
+
+
 def remove() -> None:
     """Убрать блокировку совсем."""
     global _runtime
     with _lock:
         if winutil.IS_WINDOWS:
+            _close_runtime()  # сначала своё разрешение: пока оно в подуровне, Windows не даст его удалить
             _win_remove()
-            if _runtime is not None:
-                _runtime.close()
-                _runtime = None
         elif winutil.IS_LINUX:
             _linux_remove()

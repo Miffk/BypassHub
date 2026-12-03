@@ -122,3 +122,50 @@ def test_public_ip_falls_back_to_next_source(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     assert netcheck.public_ip() == netcheck.PublicIp("203.0.113.9", "NL")
     assert len(asked) == 2
+
+
+@pytest.mark.skipif(not __import__("bypasshub").winutil.IS_WINDOWS or not __import__("bypasshub").winutil.is_admin(),
+                    reason="WFP: Windows с правами администратора")
+def test_wfp_lockdown_real():
+    """Настоящие постоянные фильтры WFP: без «BypassHub открыт» другая программа (curl) без интернета,
+    с ним — с интернетом; выключение работает и при открытом BypassHub (раньше — ошибка 0x8032000A)."""
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    curl = shutil.which("curl.exe") or shutil.which("curl")
+    if not curl:
+        pytest.skip("нет curl")
+
+    def online() -> bool:
+        return subprocess.run([curl, "-s", "-o", "NUL", "-m", "6", "https://1.1.1.1"]).returncode == 0
+
+    if not online():
+        pytest.skip("нет доступа к интернету")
+    try:
+        lockdown.install(Path(sys.executable))       # блокировка + «BypassHub открыт»
+        assert lockdown.installed() and online()
+        lockdown._close_runtime()                     # как будто BypassHub закрылся
+        assert not online()
+        lockdown.open_runtime()
+        assert online()
+        lockdown.remove()                             # при открытом BypassHub — без ошибки
+        assert not lockdown.installed()
+        lockdown._close_runtime()
+        assert online()                               # блокировки больше нет
+    finally:
+        lockdown._close_runtime()
+        lockdown.remove()
+
+
+def test_netwatch_warns_about_connection_hog(monkeypatch, caplog):
+    import logging
+    from bypasshub import netwatch
+    monkeypatch.setattr(netwatch, "snapshot", lambda: (13000, [(42, "leaky.exe", 9000), (7, "chrome.exe", 300)]))
+    w = netwatch.NetWatch()
+    with caplog.at_level(logging.WARNING, logger="bypasshub"):
+        first = w.check()
+        second = w.check()                                  # повторно не чаще раза в час
+    assert len(first) == 2 and "leaky.exe держит 9000" in first[0] and "chrome.exe" in first[1]
+    assert second == []
+    assert netwatch.snapshot is not None
