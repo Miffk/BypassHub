@@ -762,13 +762,21 @@ class ZapretManager:
         self.kill_winws()
         self.enable_tcp_timestamps()
         self.winws_log.parent.mkdir(parents=True, exist_ok=True)
-        logf = open(self.winws_log, "wb")
-        try:
-            log.info("Запуск zapret: %s", strategy)
-            self._proc = winutil.popen_hidden([str(self.winws)] + args, cwd=self.bin, stdout=logf)
-        finally:
-            logf.close()
-        time.sleep(1.5)
+        log.info("Запуск zapret: %s", strategy)
+        for attempt in range(2):
+            logf = open(self.winws_log, "wb")
+            try:
+                self._proc = winutil.popen_hidden([str(self.winws)] + args, cwd=self.bin, stdout=logf)
+            finally:
+                logf.close()
+            time.sleep(1.5)
+            code = self._proc.poll()
+            # Windows не загрузил программу (0xC0000142) — бывает сразу после остановки прежнего winws: ещё раз
+            if attempt == 0 and code is not None and (code & 0xFFFFFFFF) == 0xC0000142:
+                log.info("%s не загрузился (0xC0000142) — запускаю ещё раз", self.winws.name)
+                time.sleep(1.0)
+                continue
+            break
         if self._proc.poll() is not None:
             tail = self._read_log_tail()
             self._proc = None

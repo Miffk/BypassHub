@@ -18,7 +18,10 @@ from bypasshub.zapret import ZapretManager  # noqa: E402
 STRATEGIES = ("general.bat", "general (ALT).bat", "general (ALT9).bat", "general (FAKE TLS AUTO).bat")
 
 
-def run(zm: ZapretManager, strategy: str, seconds: float = 4.0) -> str:
+DLL_INIT_FAILED = 0xC0000142  # Windows не смог загрузить программу (не ответ winws на параметры)
+
+
+def run(zm: ZapretManager, strategy: str, seconds: float = 4.0, retry: bool = True) -> str:
     args = zm.build_args(strategy)
     log = zm.root.parent / "zapret-smoke.log"
     with open(log, "wb") as out:
@@ -28,7 +31,11 @@ def run(zm: ZapretManager, strategy: str, seconds: float = 4.0) -> str:
     if alive:
         proc.kill()
         proc.wait(10)
+    time.sleep(1.5)  # перед следующим запуском — пусть Windows и WinDivert отпустят прежний
     text = log.read_text(encoding="utf-8", errors="replace")
+    if not alive and retry and (proc.returncode & 0xFFFFFFFF) == DLL_INIT_FAILED and not text.strip():
+        print(f"  {strategy}: Windows не загрузил {zm.winws.name} (0xC0000142) — ещё раз")
+        return run(zm, strategy, seconds, retry=False)
     if not alive:
         raise SystemExit(f"{zm.winws.name} с «{strategy}» завершился сразу (код {proc.returncode}):\n{text[-3000:]}")
     return text
@@ -57,7 +64,7 @@ def main() -> int:
         zm.build_args(name)  # все стратегии разбираются без ошибок
     modes = [None]
     if zm.v2:
-        modes = ["ws-disorder", "disabled", "ws-fake"]
+        modes = ["ws-fake", "ws-disorder", "disabled"]
     for mode in modes:
         if mode:
             zm.set_youtube_ws_mode(mode)
