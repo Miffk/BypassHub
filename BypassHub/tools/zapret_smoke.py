@@ -35,6 +35,11 @@ def run(zm: ZapretManager, strategy: str, seconds: float = 4.0) -> str:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):  # консоль Windows в CI — не UTF-8
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     data = Path(sys.argv[1])
     zm = ZapretManager(data / "zapret", data / "logs" / "winws.log")
     if not zm.is_installed():  # exe не успел скачать — ставим последний релиз тем же кодом BypassHub
