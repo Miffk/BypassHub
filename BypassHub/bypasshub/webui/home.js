@@ -14,6 +14,7 @@ window.Home = (() => {
         <button class="btn" data-act="check" id="check">${icon("refresh")}Проверить</button>
       </div>
     </header>
+    <div class="top-row">
     <section class="card hero" id="hero">
       <button class="power" data-act="vpn" aria-label="Включить или выключить VPN"><span class="ring"></span>
         <span class="core">${icon("power")}</span></button>
@@ -23,11 +24,12 @@ window.Home = (() => {
         <div class="hero-server" id="hero-server"></div>
         <div class="chips" id="chips"></div>
       </div>
-      <div class="mini-powers">
-        <button class="mini" id="mini-zapret" data-act="zapret" aria-label="Включить или выключить Zapret"></button>
-        <button class="mini" id="mini-tg" data-act="tg" aria-label="Включить или выключить TG WS Proxy"></button>
-      </div>
     </section>
+    <div class="mini-col">
+      <section class="card mini" id="mini-zapret" data-act="zapret" role="button" aria-label="Включить или выключить Zapret"></section>
+      <section class="card mini" id="mini-tg" data-act="tg" role="button" aria-label="Включить или выключить TG WS Proxy"></section>
+    </div>
+    </div>
     <div class="grid mid">
       <div class="col">
         <section class="card quick">
@@ -83,7 +85,6 @@ window.Home = (() => {
     el.classList.toggle("on", !!t.on && !t.warn);
     el.classList.toggle("warn", !!t.warn);
     el.classList.toggle("busy", !!t.busy);
-    el.disabled = !!t.busy;
     morph(el, `<span class="mini-core">${icon("power")}</span><span class="mini-label">${title}</span>`);
   }
 
