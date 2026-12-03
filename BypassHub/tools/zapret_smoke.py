@@ -24,7 +24,14 @@ DLL_INIT_FAILED = 0xC0000142  # Windows не смог загрузить про�
 
 def run(zm: ZapretManager, strategy: str, seconds: float = 4.0, retry: bool = True) -> str:
     from bypasshub import winutil
-    argv = zm.linux_launch(strategy)[0] if winutil.IS_LINUX else [str(zm.winws)] + zm.build_args(strategy)
+    if winutil.IS_LINUX:
+        import os
+        argv = zm.linux_launch(strategy)[0]
+        if os.environ.get("SUDO_UID"):  # как в программе: движок работает от имени пользователя, а не root
+            argv = [f"--uid={os.environ['SUDO_UID']}:{os.environ.get('SUDO_GID', os.environ['SUDO_UID'])}"
+                    if a.startswith("--uid=") else a for a in argv]
+    else:
+        argv = [str(zm.winws)] + zm.build_args(strategy)
     log = zm.root.parent / "zapret-smoke.log"
     with open(log, "wb") as out:
         proc = subprocess.Popen(argv, cwd=str(zm.bin), stdout=out, stderr=subprocess.STDOUT)
