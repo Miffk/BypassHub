@@ -22,7 +22,8 @@ from . import ui
 
 NAV = [
     ("home", "Главная", "home"), ("zapret", "Zapret", "shield"), ("tg", "TG WS Proxy", "send"),
-    ("vpn", "VPN", "vpn"), ("traffic", "Трафик", "route"), ("updates", "Обновления", "sync"), ("changelog", "Что нового", "news"),
+    ("vpn", "VPN", "vpn"), ("traffic", "Трафик", "route"),
+    ("profiles", "Профили", "layers"), ("history", "История", "chart"), ("updates", "Обновления", "sync"), ("changelog", "Что нового", "news"),
     ("settings", "Настройки", "settings"), ("log", "Журнал", "list"),
 ]
 PING_MAX_AGE = 300       # с: при открытии главной/VPN пинг обновляется, если старше
@@ -154,6 +155,7 @@ class WebApp:
         self.speed_total[0] += max(0, recv - prev[1])
         self.speed_total[1] += max(0, sent - prev[2])
         self.speed_via = via
+        self.core.stats.add_traffic(max(0, recv - prev[1]), max(0, sent - prev[2]), via == "через VPN", dt)
 
     def stop(self) -> None:
         self._closing = True
@@ -177,6 +179,7 @@ class WebApp:
             first = self._route is None
             self._route = route
             if not first:
+                self._route_event(vs)
                 # VPN подключился, отключился или сменил сервер: прежний внешний IP больше не верен —
                 # проверяем заново, когда туннель устоится
                 self.ip, self.ip_at = None, ""
@@ -196,6 +199,18 @@ class WebApp:
         on_status = getattr(self, "on_status", None)
         if on_status:
             on_status(zs, ts, vs)
+
+    def _route_event(self, vs: VpnState) -> None:
+        """В историю: VPN подключился, отключился или сменил сервер."""
+        if not vs.running:
+            text = "VPN отключён"
+        else:
+            server = next((p.name for p in self.core.vpn_profiles() if p.id == vs.current), "")
+            if self.vs.running:
+                text = f"VPN: другой сервер — {server}" if server else "VPN переподключён"
+            else:
+                text = "VPN подключён" + (f" — {server}" if server else "")
+        self.core.stats.event(text, "vpn")
 
     # ------------------------------------------------------------------ проверки
     def check_services(self) -> None:

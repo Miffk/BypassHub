@@ -208,3 +208,16 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px;
 .sheet-head h2 { font: 700 18px "Inter Display", "Inter", sans-serif; }
 .list.wrap .lrow .name { white-space: normal; font-weight: 500; }
 .modal input.input { margin-bottom: 16px; }
+
+/* столбики по дням (история) */
+.bars { display: flex; gap: 6px; align-items: stretch; height: 150px; padding-top: 4px; }
+.dbar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.dbar .dcol { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.dbar .dall { position: relative; width: min(26px, 80%); min-height: 2px; border-radius: 6px 6px 3px 3px;
+  background: color-mix(in srgb, var(--muted) 35%, transparent); display: flex; align-items: flex-end; overflow: hidden; }
+.dbar .dpart { width: 100%; background: var(--accent); border-radius: 0 0 3px 3px; }
+.dbar small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.bars-legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.bars-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.bars-legend i.all { background: color-mix(in srgb, var(--muted) 35%, transparent); }
+.bars-legend i.part { background: var(--accent); }

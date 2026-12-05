@@ -50,6 +50,18 @@ class _TrayHome:
         if "vpn" not in self.app.busy:
             self.app.toggle("vpn")
 
+    def profiles(self):
+        """[(id, название, включён)] — для подменю «Профиль»."""
+        from .. import profiles
+        active = self.app.core.settings.get("profiles", "active")
+        return [(p["id"], p["name"], p["id"] == active) for p in profiles.items(self.app.core.settings)]
+
+    def apply_profile(self, pid: str):
+        from .pages.profiles import _apply
+        res = _apply(self.app, pid)
+        if res.get("error"):
+            self.app.alert(res["error"], "Профиль", "error")
+
     def open_in_telegram(self):
         from .pages.home import _tg_open
         res = _tg_open(self.app, None)
@@ -385,6 +397,15 @@ class _QtTray:
             menu.addAction(act)
             self.actions[key] = act
         menu.addAction("Открыть прокси в Telegram", bg(home.open_in_telegram))
+        prof_menu = menu.addMenu("Профиль")
+
+        def fill_profiles():
+            prof_menu.clear()
+            for pid, name, on in home.profiles():
+                act = prof_menu.addAction(name, bg(lambda pid=pid: home.apply_profile(pid)))
+                act.setCheckable(True)
+                act.setChecked(on)
+        prof_menu.aboutToShow.connect(fill_profiles)
         menu.addSeparator()
         menu.addAction("Починить интернет", bg(app.repair))
         menu.addAction("Проверить обновления", bg(app.run_updates))

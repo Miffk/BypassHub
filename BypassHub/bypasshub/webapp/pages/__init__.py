@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from .. import ui
-from . import changelog, home, log_page, settings, tg, traffic, updates, vpn, zapret
+from . import changelog, history, home, log_page, profiles, settings, tg, traffic, updates, vpn, zapret
 
 MODULES = {"zapret": zapret, "tg": tg, "vpn": vpn, "updates": updates, "changelog": changelog,
-           "settings": settings, "log": log_page, "home": home, "traffic": traffic}
+           "settings": settings, "log": log_page, "home": home, "traffic": traffic,
+           "profiles": profiles, "history": history}
 home_state = home.state
 
 def build(app, page: str) -> Dict[str, Any]:

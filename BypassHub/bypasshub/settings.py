@@ -50,6 +50,11 @@ DEFAULTS: Dict[str, Any] = {
         "sites_direct": [],        # свои правила: сайты всегда напрямую (мимо VPN)
         "hwid": "",                # код устройства для подписок с лимитом устройств (создаётся сам)
     },
+    "profiles": {
+        "items": None,             # [{"id", "name", "icon", "state": {...}, "networks": [...]}]; None — три готовых
+        "active": "",              # id включённого профиля
+        "auto": True,              # включать профиль, привязанный к сети, при переходе в эту сеть
+    },
     "updates": {
         "check_on_start": True,
         "interval_hours": 6,       # 0 — только при запуске

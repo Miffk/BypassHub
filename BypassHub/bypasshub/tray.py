@@ -59,12 +59,24 @@ class Tray:
                         checked=lambda _: self._state[2]),
             ps.MenuItem("Открыть прокси в Telegram",
                         lambda: app.call_ui(lambda: app.pages["home"][1].open_in_telegram())),
+            ps.MenuItem("Профиль", ps.Menu(self._profile_items),
+                        visible=hasattr(app.pages["home"][1], "profiles")),
             ps.Menu.SEPARATOR,
             ps.MenuItem("Починить интернет", lambda: app.call_ui(lambda: app.repair_network()),
                         visible=hasattr(app, "repair_network")),
             ps.MenuItem("Проверить обновления", lambda: app.call_ui(lambda: app.run_updates())),
             ps.MenuItem("Выход", lambda: app.call_ui(app.quit_app)),
         )
+
+    def _profile_items(self):
+        """Подменю «Профиль» собирается каждый раз, когда его открывают."""
+        ps, home = self._pystray, self.app.pages["home"][1]
+        try:
+            items = home.profiles()
+        except Exception:
+            return []
+        return [ps.MenuItem(name, (lambda pid: lambda: self.app.call_ui(lambda: home.apply_profile(pid)))(pid),
+                            checked=(lambda on: lambda _: on)(on), radio=True) for pid, name, on in items]
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self.icon.run, daemon=True, name="tray")

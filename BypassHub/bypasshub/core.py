@@ -87,6 +87,8 @@ class Core:
         self._svc_watch: Dict[str, Dict[str, float]] = {}
         self.zapret_testing = False         # идёт подбор стратегии — слежение zapret не перезапускает
         self.network = ""                   # имя текущей сети (для стратегии zapret «по сети»)
+        from .profiles import Stats
+        self.stats = Stats(paths.root / "stats.json")  # трафик по дням и журнал событий
         self._watch_thread: Optional[threading.Thread] = None
         self._watch_fails = 0
         self._watch_next = 0.0
@@ -534,6 +536,7 @@ class Core:
                     continue
                 if st["fails"] == 0:
                     log.warning("%s неожиданно остановился — запускаю снова", title)
+                    self.stats.event(f"{title} остановился — запущен снова", "watch")
                 try:
                     start()
                 except Exception as exc:
@@ -588,6 +591,8 @@ class Core:
         first = not self.network
         self.network = name
         log.info("Сеть: %s", name)
+        self.stats.event(f"Сеть: {name}", "network")
+        threading.Thread(target=self._network_profile, args=(name,), daemon=True, name="net-profile").start()
         saved = (self.settings.get("zapret", "networks") or {}).get(name) or {}
         strategy = saved.get("strategy") or ""
         if not strategy or self.zapret_testing or not (self.zapret.root / strategy).exists():
@@ -610,6 +615,19 @@ class Core:
         finally:
             self.lock.release()
         return strategy
+
+    def _network_profile(self, name: str) -> None:
+        """Пришли в сеть, к которой привязан профиль, — включить его (что уже как в профиле, не трогается)."""
+        from . import profiles
+        prof = profiles.for_network(self.settings, name)
+        if prof is None or not self.settings.get("profiles", "auto"):
+            return
+        try:
+            done = profiles.apply(self, prof)
+            self.stats.event(f"Профиль «{prof['name']}» — сеть «{name}»" + (f": {', '.join(done)}" if done else ""),
+                             "profile")
+        except Exception as exc:
+            log.error("Профиль «%s»: %s", prof["name"], exc)
 
     def remember_network_strategy(self) -> None:
         """Текущая стратегия (и режим YouTube WS) — рабочая для этой сети."""
@@ -674,6 +692,7 @@ class Core:
             self.settings.set("zapret", "enabled", True)
             zm.start(best.name, mode)
             log.info("Автоподбор: выбрана %s — %d из %d проверок%s", best.name, best.ok, best.total, ws_note)
+            self.stats.event(f"zapret: подобрана стратегия {best.name.removesuffix('.bat')}", "zapret")
         finally:
             self.zapret_testing = False
         self.remember_network_strategy()
@@ -722,6 +741,7 @@ class Core:
                     steps.append(f"TG прокси не запустился: {exc}")
         for step in steps:
             log.info("Починка: %s", step)
+        self.stats.event("Починка интернета" + (f": {', '.join(steps)}" if steps else ""), "repair")
         return steps
 
     def vpn_enable(self, progress: Optional[ProgressCb] = None) -> None:

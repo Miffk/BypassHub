@@ -73,6 +73,14 @@ window.Forms = (() => {
         return `<div class="progress"><span style="width:${Math.round((it.value || 0) * 100)}%"></span></div>`;
       case "qr":
         return `<div class="qr"><img src="${it.src}" alt="QR-код"><ol>${(it.steps || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>`;
+      case "bars": {  // столбики по дням: value — всего, part — из них через VPN
+        const max = Math.max(1, ...it.bars.map((x) => x.value));
+        return `<div class="bars">${it.bars.map((x) => `<div class="dbar" title="${esc(x.tip || "")}">
+          <div class="dcol"><span class="dall" style="height:${(x.value / max * 100).toFixed(1)}%">
+            <span class="dpart" style="height:${x.value ? (x.part / x.value * 100).toFixed(1) : 0}%"></span></span></div>
+          <small>${esc(x.label)}</small></div>`).join("")}</div>
+          ${it.legend ? `<div class="bars-legend"><span><i class="all"></i>${esc(it.legend[0])}</span><span><i class="part"></i>${esc(it.legend[1])}</span></div>` : ""}`;
+      }
       case "image":
         return `<div class="qr"><img src="${it.src}" alt=""><p class="text muted">${esc(it.caption || "")}</p></div>`;
       default:
