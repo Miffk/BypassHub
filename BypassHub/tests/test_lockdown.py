@@ -1,4 +1,6 @@
 """Сверхстрогий режим и режим разработчика."""
+import json
+
 import pytest
 
 from bypasshub import lockdown, log as bhlog
@@ -47,16 +49,14 @@ def test_dev_mode_hidden_until_unlocked(app):
 
 def test_lockdown_toggle_makes_strict(app):
     core = app.core
-    app.act("settings", "dev.unlock")
-    app.act("settings", "lockdown", True)
+    vpn_page = json.dumps(app.poll("vpn")["page"], ensure_ascii=False)
+    assert "Сверхстрогий режим" in vpn_page           # в обычных настройках VPN, без режима разработчика
+    app.act("vpn", "lockdown", True)
     assert app.calls == ["install"] and core.lockdown_enabled() and core.killswitch_strict()
     assert core.killswitch.active  # VPN выключен — строгий kill switch закрыл интернет
     assert app.poll("home")["home"]["quick"]["lockdown"] is True
-    assert "error" in app.act("settings", "dev.off")  # сначала выключить режим
-    app.act("settings", "lockdown", False)
+    app.act("vpn", "lockdown", False)
     assert app.calls == ["install", "remove"] and not core.lockdown_enabled() and not core.killswitch.active
-    app.act("settings", "dev.off")
-    assert not core.settings.get("app", "dev_mode")
 
 
 def test_lockdown_failure_rolls_back(app, monkeypatch):

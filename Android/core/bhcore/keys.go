@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Profile — сервер в списке: kind = vless (Data — ключ vless://) или awg (Data — текст .conf).
@@ -48,7 +49,17 @@ type vlessKey struct {
 	ServerPorts      string // диапазон портов, например 20000-50000
 	HopInterval      int    // с
 	UpMbps, DownMbps int
+	// Shadowsocks (Protocol = "shadowsocks"): пароль — в UUID
+	Method, Plugin, PluginOpts string
 }
+
+// Shadowsocks: шифры, которые понимает sing-box (устаревшие потоковые — нет), и плагины.
+var (
+	ssMethods = map[string]bool{"2022-blake3-aes-128-gcm": true, "2022-blake3-aes-256-gcm": true,
+		"2022-blake3-chacha20-poly1305": true, "aes-128-gcm": true, "aes-192-gcm": true, "aes-256-gcm": true,
+		"chacha20-ietf-poly1305": true, "xchacha20-ietf-poly1305": true, "none": true}
+	ssPlugins = map[string]string{"obfs-local": "obfs-local", "simple-obfs": "obfs-local", "v2ray-plugin": "v2ray-plugin"}
+)
 
 var (
 	utlsFingerprints = map[string]bool{"chrome": true, "firefox": true, "edge": true, "safari": true, "360": true,
@@ -70,6 +81,13 @@ func urlDecode(s string) string {
 }
 
 func (k *vlessKey) summary() string {
+	if k.Protocol == "shadowsocks" {
+		s := fmt.Sprintf("%s:%d · Shadowsocks · %s", k.Server, k.Port, k.Method)
+		if k.Plugin != "" {
+			s += " · " + k.Plugin
+		}
+		return s
+	}
 	if k.Protocol == "hysteria2" {
 		s := fmt.Sprintf("%s:%d · Hysteria2", k.Server, k.Port)
 		if k.ObfsPassword != "" {
@@ -86,7 +104,11 @@ func (k *vlessKey) summary() string {
 	if tr == "" {
 		tr = k.Transport
 	}
-	return fmt.Sprintf("%s:%d · %s · %s", k.Server, k.Port, sec, tr)
+	head := ""
+	if k.Protocol == "trojan" {
+		head = "Trojan · "
+	}
+	return fmt.Sprintf("%s:%d · %s%s · %s", k.Server, k.Port, head, sec, tr)
 }
 
 var reLeadInt = regexp.MustCompile(`^\s*(\d+)`)
@@ -99,10 +121,79 @@ func leadInt(s string) int {
 	return 0
 }
 
-// isKeyLine — ключ сервера для sing-box: vless:// или hysteria2:// (hy2://).
+// isKeyLine — ключ сервера для sing-box: vless://, trojan://, ss:// или hysteria2:// (hy2://).
 func isKeyLine(line string) bool {
 	l := strings.ToLower(line)
-	return strings.HasPrefix(l, "vless://") || strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hy2://")
+	for _, p := range []string{"vless://", "trojan://", "ss://", "hysteria2://", "hy2://"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func b64any(s string) (string, bool) {
+	s = strings.TrimRight(strings.TrimSpace(s), "=")
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.RawStdEncoding} {
+		if b, err := enc.DecodeString(s); err == nil && utf8.Valid(b) {
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
+// parseSS — Shadowsocks: ss://base64(шифр:пароль)@host:port/?plugin=…#имя (SIP002), ss://шифр:пароль@…
+// или старый ss://base64(шифр:пароль@host:port)#имя.
+func parseSS(raw string) (*vlessKey, error) {
+	body, fragment, _ := strings.Cut(raw, "#")
+	rest := body[len("ss://"):]
+	if !strings.Contains(rest, "@") {
+		head := rest
+		if i := strings.IndexAny(head, "/?"); i >= 0 {
+			head = head[:i]
+		}
+		dec, ok := b64any(head)
+		if !ok || !strings.Contains(dec, "@") {
+			return nil, errors.New("Ключ Shadowsocks не разобран")
+		}
+		rest = dec
+	}
+	at := strings.LastIndex(rest, "@")
+	userinfo, hostPart := rest[:at], rest[at+1:]
+	creds := urlDecode(userinfo)
+	if !strings.Contains(creds, ":") {
+		creds, _ = b64any(userinfo)
+	}
+	method, password, ok := strings.Cut(creds, ":")
+	if !ok || password == "" {
+		return nil, errors.New("В ключе Shadowsocks нет шифра или пароля")
+	}
+	u, err := url.Parse("ss://x@" + hostPart)
+	if err != nil {
+		return nil, errors.New("В ключе неверный адрес или порт сервера")
+	}
+	port, _ := strconv.Atoi(u.Port())
+	if u.Hostname() == "" || port <= 0 || port > 65535 {
+		return nil, errors.New("В ключе Shadowsocks нет адреса сервера или порта")
+	}
+	method = strings.ToLower(strings.TrimSpace(method))
+	if !ssMethods[method] {
+		return nil, fmt.Errorf("Шифр Shadowsocks «%s» устарел и не поддерживается — попросите у VPN-сервиса ключ "+
+			"с aes-256-gcm, chacha20-ietf-poly1305 или 2022-blake3", method)
+	}
+	k := &vlessKey{URI: raw, Server: u.Hostname(), Port: port, UUID: password, Protocol: "shadowsocks",
+		Security: "none", Method: method, Name: strings.TrimSpace(urlDecode(fragment))}
+	plugin, opts, _ := strings.Cut(u.Query().Get("plugin"), ";")
+	if plugin != "" {
+		if ssPlugins[plugin] == "" {
+			return nil, fmt.Errorf("Плагин Shadowsocks «%s» не поддерживается (подходят obfs-local и v2ray-plugin)", plugin)
+		}
+		k.Plugin, k.PluginOpts = ssPlugins[plugin], opts
+	}
+	if k.Name == "" {
+		k.Name = fmt.Sprintf("%s:%d", k.Server, k.Port)
+	}
+	return k, nil
 }
 
 // parseHysteria2 — ключ hysteria2://пароль@host:port/?sni=…&obfs=salamander&obfs-password=…#имя
@@ -183,17 +274,22 @@ func parseHysteria2(raw string) (*vlessKey, error) {
 
 func parseVless(text string) (*vlessKey, error) {
 	raw := strings.TrimSpace(text)
-	if l := strings.ToLower(raw); strings.HasPrefix(l, "hysteria2://") || strings.HasPrefix(l, "hy2://") {
+	low := strings.ToLower(raw)
+	if strings.HasPrefix(low, "hysteria2://") || strings.HasPrefix(low, "hy2://") {
 		return parseHysteria2(raw)
 	}
-	if !strings.HasPrefix(strings.ToLower(raw), "vless://") {
-		return nil, errors.New("Это не ключ VLESS — он должен начинаться с vless://")
+	if strings.HasPrefix(low, "ss://") {
+		return parseSS(raw)
+	}
+	trojan := strings.HasPrefix(low, "trojan://")
+	if !trojan && !strings.HasPrefix(low, "vless://") {
+		return nil, errors.New("Это не ключ VPN — он должен начинаться с vless://, trojan://, ss:// или hysteria2://")
 	}
 	fragment, body := "", raw
 	if i := strings.Index(raw, "#"); i >= 0 {
 		fragment, body = urlDecode(raw[i+1:]), raw[:i]
 	}
-	noScheme := body[8:]
+	noScheme := body[strings.Index(body, "://")+3:]
 	authority := noScheme
 	if i := strings.IndexAny(authority, "?/"); i >= 0 {
 		authority = authority[:i]
@@ -204,9 +300,13 @@ func parseVless(text string) (*vlessKey, error) {
 	}
 	at := strings.LastIndex(authority, "@")
 	if at <= 0 {
-		return nil, errors.New("В ключе нет идентификатора (UUID)")
+		return nil, errors.New("В ключе нет идентификатора (UUID) или пароля")
 	}
-	k := &vlessKey{URI: raw, UUID: strings.TrimSpace(urlDecode(authority[:at]))}
+	k := &vlessKey{URI: raw, UUID: strings.TrimSpace(urlDecode(authority[:at])), Protocol: "vless"}
+	defSecurity := "none"
+	if trojan {
+		k.Protocol, defSecurity = "trojan", "tls"
+	}
 	hostPort := authority[at+1:]
 	portText := ""
 	if strings.HasPrefix(hostPort, "[") {
@@ -263,9 +363,9 @@ func parseVless(text string) (*vlessKey, error) {
 		return nil, errors.New("Маскировка TCP под HTTP (headerType=http) не поддерживается")
 	}
 	k.Transport = tr
-	k.Security = strings.ToLower(get("security", "none"))
+	k.Security = strings.ToLower(get("security", defSecurity))
 	if k.Security == "" {
-		k.Security = "none"
+		k.Security = defSecurity
 	}
 	if k.Security != "none" && k.Security != "tls" && k.Security != "reality" {
 		return nil, fmt.Errorf("Тип защиты «%s» не поддерживается", k.Security)
@@ -356,10 +456,26 @@ func (k *vlessKey) outbound(tag string) map[string]any {
 	if k.Protocol == "hysteria2" {
 		return k.hysteria2Outbound(tag)
 	}
-	ob := map[string]any{"type": "vless", "tag": tag, "server": k.Server, "server_port": k.Port, "uuid": k.UUID,
-		"packet_encoding": "xudp"}
-	if k.Flow != "" {
-		ob["flow"] = k.Flow
+	if k.Protocol == "shadowsocks" {
+		ob := map[string]any{"type": "shadowsocks", "tag": tag, "server": k.Server, "server_port": k.Port,
+			"method": k.Method, "password": k.UUID}
+		if k.Plugin != "" {
+			ob["plugin"] = k.Plugin
+			if k.PluginOpts != "" {
+				ob["plugin_opts"] = k.PluginOpts
+			}
+		}
+		return ob
+	}
+	var ob map[string]any
+	if k.Protocol == "trojan" {
+		ob = map[string]any{"type": "trojan", "tag": tag, "server": k.Server, "server_port": k.Port, "password": k.UUID}
+	} else {
+		ob = map[string]any{"type": "vless", "tag": tag, "server": k.Server, "server_port": k.Port, "uuid": k.UUID,
+			"packet_encoding": "xudp"}
+		if k.Flow != "" {
+			ob["flow"] = k.Flow
+		}
 	}
 	if k.Security == "tls" || k.Security == "reality" {
 		tls := map[string]any{"enabled": true}

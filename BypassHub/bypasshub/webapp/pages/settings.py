@@ -110,17 +110,23 @@ def build(app):
 # ------------------------------------------------------------------ режим разработчика
 
 def _dev_section(app):
-    from ... import lockdown
-    on = app.core.lockdown_enabled()
-    cmd = lockdown.unlock_command()
     return ui.section("Режим разработчика", [
-        ui.toggle("lockdown", "Сверхстрогий режим: без BypassHub — без интернета", on,
-                  help=lockdown.INTRO + "<br><br>" + lockdown.DETAILS.format(cmd=cmd),
-                  hint="Работает: без BypassHub интернет закрыт, и после перезагрузки тоже" if on else "",
-                  disabled="lockdown" in app.busy or not lockdown.supported(),
-                  confirm_on=LOCKDOWN_CONFIRM.format(cmd=cmd)),
+        ui.text("Экспериментальных функций сейчас нет: сверхстрогий режим переехал на страницу VPN.", "muted"),
         ui.buttons(ui.button("dev.off", "Выключить режим разработчика")),
     ], help="Экспериментальные функции. Режим открывается 10 нажатиями на «Настройки» в меню.")
+
+
+def lockdown_toggle(app):
+    """Переключатель сверхстрогого режима (страница VPN, раздел «Режим»)."""
+    from ... import lockdown
+    if not lockdown.supported():
+        return None
+    on = app.core.lockdown_enabled()
+    cmd = lockdown.unlock_command()
+    return ui.toggle("lockdown", "Сверхстрогий режим: без BypassHub — без интернета", on,
+                     help=lockdown.INTRO + "<br><br>" + lockdown.DETAILS.format(cmd=cmd),
+                     hint="Работает: без BypassHub интернет закрыт, и после перезагрузки тоже" if on else "",
+                     disabled="lockdown" in app.busy, confirm_on=LOCKDOWN_CONFIRM.format(cmd=cmd))
 
 
 LOCKDOWN_CONFIRM = ("Сверхстрогий режим: интернет будет закрыт и тогда, когда BypassHub закрыт, и сразу после "
@@ -137,8 +143,6 @@ def _dev_unlock(app, _):
 
 
 def _dev_off(app, _):
-    if app.core.lockdown_enabled():
-        return ui.error("Сначала выключите сверхстрогий режим.")
     app.core.settings.set("app", "dev_mode", False)
     return ui.done("Режим разработчика выключен")
 
