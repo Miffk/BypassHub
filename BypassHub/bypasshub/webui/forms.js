@@ -28,7 +28,7 @@ window.Forms = (() => {
           `<button class="${o === it.value ? "on" : ""}" data-value="${esc(o)}">${esc(o)}</button>`).join("")}</div>`);
       case "select":
         return field(it, `<div class="select"><select data-change="${esc(it.id)}">${it.options.map((o) =>
-          `<option ${o === it.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${icon("chevron")}</div>`);
+          `<option value="${esc(o)}" ${o === it.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${icon("chevron")}</div>`);
       case "input":
         return field(it, `<div class="input-row"><input ${attr({ class: "input" + (it.mono ? " mono" : ""), "data-input": it.id,
           value: it.value ?? "", placeholder: it.placeholder, style: it.width ? `max-width:${it.width}px` : undefined,

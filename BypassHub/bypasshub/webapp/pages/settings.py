@@ -4,10 +4,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from ... import APP_NAME, __version__, backup, hotkeys, winutil
+from ... import APP_NAME, __version__, backup, hotkeys, i18n, winutil
 from ... import palette as T
 from .. import flutter, ui
 
+LANGS = {"ru": "Русский", "en": "English"}
 MODES = {"dark": "Тёмная", "light": "Светлая", "system": "Как в Windows" if winutil.IS_WINDOWS else "Как в системе"}
 APP_SWITCHES = (("start_minimized", "Запускать свёрнутым в трей"),
                 ("restore_state", "Включать то, что было включено (zapret, прокси)"),
@@ -35,6 +36,7 @@ def build(app):
                          {"id": "theme.delete", "icon": "trash", "arg": i, "tip": "Удалить"}]}
             for i, t in enumerate(saved)]
     blocks = [ui.section("Оформление", [
+        lang_choice(s),
         ui.segmented("theme.mode", list(MODES.values()), MODES.get(a.get("mode", "dark"), MODES["dark"]), "Тема"),
         {"type": "swatches", "id": "theme.preset", "options": presets},
         ui.text("Мои темы", "muted"),
@@ -353,6 +355,19 @@ def _import(app, _):
         app.alert("Настройки загружены." + ("\n\n" + "\n".join(warnings) if warnings else ""), "Импорт")
     app.run("import", work, done, "", "Импорт настроек")
     return {}
+
+
+def lang_choice(settings):
+    return ui.segmented("app.lang", list(LANGS.values()), LANGS.get(settings.get("app", "lang") or "ru", LANGS["ru"]),
+                        "Язык / Language")
+
+
+def _lang(app, label):
+    code = next((k for k, v in LANGS.items() if v == label), "ru")
+    app.core.settings.set("app", "lang", code)
+    i18n.set_lang(code)
+    return {"lang": code, "toast": "Language: English (tray menu — after restart)" if code == "en"
+            else "Язык: русский (меню в трее — после перезапуска)"}
 
 
 ACTIONS = {

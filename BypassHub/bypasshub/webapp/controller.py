@@ -470,7 +470,8 @@ class WebApp:
         from .flutter import animations
         return {"nav": NAV, "version": __version__, "theme": self.theme(), "dots": self.dots(),
                 "flutter": animations(),
-                "open": {k: True for k in expanded}, "page": "home", "interval": 1500}
+                "open": {k: True for k in expanded}, "page": "home", "interval": 1500,
+                "lang": self.core.settings.get("app", "lang") or "ru"}
 
     def poll(self, page: str) -> Dict[str, Any]:
         with self._lock:

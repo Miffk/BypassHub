@@ -29,6 +29,9 @@ def act(app, page: str, action: str, value: Any = None) -> Dict[str, Any]:
         keys = [k for k, on in (value or {}).items() if on]
         app.core.settings.set("ui", "expanded", keys)
         return {}
+    if action == "app.lang":  # язык: в Настройках и в мастере первого запуска
+        from .settings import _lang
+        return _lang(app, value)
     if action == "sheet.close":
         if app.sheet is None or app.sheet.on_close():
             app.sheet = None

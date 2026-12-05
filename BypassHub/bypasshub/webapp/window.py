@@ -8,6 +8,7 @@ from typing import Any, List
 
 from .. import APP_NAME, winutil
 from ..core import Core
+from ..i18n import tr
 from ..log import log
 from ..paths import resource_path
 from .controller import WebApp
@@ -385,7 +386,7 @@ class _QtTray:
         home = _TrayHome(app)
         bg = lambda fn: (lambda *_: threading.Thread(target=fn, daemon=True).start())  # noqa: E731
         menu = QMenu()
-        menu.addAction("Открыть BypassHub", bg(app.show_window))
+        menu.addAction(tr("Открыть BypassHub"), bg(app.show_window))
         menu.addSeparator()
         self.actions = {}
         for key, text, fn in (("zapret", "Zapret", home.toggle_zapret_from_tray),
@@ -396,8 +397,8 @@ class _QtTray:
             act.triggered.connect(bg(fn))
             menu.addAction(act)
             self.actions[key] = act
-        menu.addAction("Открыть прокси в Telegram", bg(home.open_in_telegram))
-        prof_menu = menu.addMenu("Профиль")
+        menu.addAction(tr("Открыть прокси в Telegram"), bg(home.open_in_telegram))
+        prof_menu = menu.addMenu(tr("Профиль"))
 
         def fill_profiles():
             prof_menu.clear()
@@ -407,9 +408,9 @@ class _QtTray:
                 act.setChecked(on)
         prof_menu.aboutToShow.connect(fill_profiles)
         menu.addSeparator()
-        menu.addAction("Починить интернет", bg(app.repair))
-        menu.addAction("Проверить обновления", bg(app.run_updates))
-        menu.addAction("Выход", bg(app.quit))
+        menu.addAction(tr("Починить интернет"), bg(app.repair))
+        menu.addAction(tr("Проверить обновления"), bg(app.run_updates))
+        menu.addAction(tr("Выход"), bg(app.quit))
         self.menu = menu
         self.icon.setContextMenu(menu)
         self.icon.activated.connect(lambda reason: bg(app.show_window)() if reason in (
@@ -420,8 +421,8 @@ class _QtTray:
 
     def _apply(self, z: bool, t: bool, v: bool) -> None:
         self.icon.setIcon(self._tray_icon(z, t, v))
-        self.icon.setToolTip(f"{APP_NAME}\nZapret: {'вкл' if z else 'выкл'}\nTG Proxy: {'вкл' if t else 'выкл'}\n"
-                             f"VPN: {'вкл' if v else 'выкл'}")
+        self.icon.setToolTip("\n".join([APP_NAME] + [f"{n}: {tr('вкл') if on else tr('выкл')}" for n, on in (
+            ("Zapret", z), ("TG Proxy", t), ("VPN", v))]))
         for key, on in zip(("zapret", "tg", "vpn"), (z, t, v)):
             self.actions[key].setChecked(on)
 

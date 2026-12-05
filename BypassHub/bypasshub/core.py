@@ -70,6 +70,8 @@ class Core:
         self.paths = paths
         paths.ensure()
         self.settings = Settings(paths.settings)
+        from . import i18n
+        i18n.set_lang(self.settings.get("app", "lang") or "ru")
         self.zapret = ZapretManager(paths.zapret, paths.winws_log)
         self.tg = TgProxyManager(paths.tgproxy)
         self.singbox = VpnManager(paths.singbox, paths.vpn_log)

@@ -85,6 +85,37 @@ jobs:
           # настоящий sing-box принимает настройки BypassHub со всеми правилами (sing-box check)
           python tools/singbox_smoke.py (Join-Path $env:RUNNER_TEMP "bh-sb")
 
+      # Подпись exe сертификатом разработчика — только когда он есть в секретах репозитория:
+      # WINDOWS_CERT_PFX (файл .pfx в base64) и WINDOWS_CERT_PASSWORD. Без них шаг пропускается.
+      - name: Check signing certificate
+        id: cert
+        shell: bash
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: echo "present=$([ -n "$PFX" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+
+      - name: Sign exe
+        if: steps.cert.outputs.present == 'yes'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { Write-Output "::error::signtool не найден"; exit 1 }
+          try {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 /d BypassHub dist\BypassHub.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $signtool.FullName verify /pa dist\BypassHub.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: BypassHub-windows

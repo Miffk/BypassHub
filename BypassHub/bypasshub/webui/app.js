@@ -134,6 +134,7 @@ const App = (() => {
     try {
       const res = await call("act", page, id, value ?? null);
       if (res) {
+        if (res.lang) setLanguage(res.lang);
         if (res.clear) for (const k of res.clear) delete dirty[k];
         if (res.error) await modal(res.error, { title: res.title || "Ошибка", kind: "error" });
         if (res.info) await modal(res.info, { title: res.title || "BypassHub" });
@@ -342,6 +343,21 @@ const App = (() => {
     document.addEventListener("keydown", onKey, true);
   }
 
+  // ------------------------------------------------------------ язык
+  function staticTexts() {
+    $("support").innerHTML = icon("heart") + "<span>Поддержать проект</span>";
+  }
+
+  function setLanguage(lang) {
+    I18n.setLang(lang);
+    I18n.watch();
+    staticTexts();
+    rev = null;
+    $("content").innerHTML = "";
+    $("sheet").innerHTML = "";
+    renderNav();
+  }
+
   // ------------------------------------------------------------ запуск
   let started = false;
   async function boot() {
@@ -355,8 +371,10 @@ const App = (() => {
     theme(b.theme);
     booted = true;
     Forms.setOpen(b.open);
+    I18n.setLang(b.lang);
+    I18n.watch();
     $("brand-badge").innerHTML = icon("bolt");
-    $("support").innerHTML = icon("heart") + "<span>Поддержать проект</span>";
+    staticTexts();
     $("version").textContent = "v" + b.version;
     page = b.page || "home";
     show(page);

@@ -61,8 +61,10 @@ class WizardSheet(Sheet):
         return getattr(self, "_" + self.step)()
 
     def _start(self):
+        from .settings import lang_choice
         w = self.want
         return [
+            lang_choice(self.app.core.settings),
             ui.text("Ответьте на пару вопросов — BypassHub сам скачает и включит нужное. Потом всё можно поменять "
                     "на своих страницах.", "muted"),
             ui.toggle("w.zapret", "Discord, YouTube и другие заблокированные сайты", w["zapret"], local=True,
