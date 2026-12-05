@@ -218,3 +218,38 @@ func TestHysteria2(t *testing.T) {
 		t.Fatalf("xray hysteria key: %+v %v", h, err)
 	}
 }
+
+func TestTrojanAndShadowsocks(t *testing.T) {
+	tr, err := parseVless("trojan://p%40ss@tr.example.com:443?type=ws&path=%2Fws&host=cdn.example.com&sni=cdn.example.com#Trojan")
+	if err != nil || tr.Protocol != "trojan" || tr.UUID != "p@ss" || tr.Security != "tls" || tr.Transport != "ws" {
+		t.Fatalf("trojan: %+v %v", tr, err)
+	}
+	ob := tr.outbound("t")
+	if ob["type"] != "trojan" || ob["password"] != "p@ss" || ob["transport"] == nil || ob["tls"] == nil {
+		t.Fatalf("trojan outbound: %v", ob)
+	}
+	ss, err := parseVless("ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpzZWNyZXQ@198.51.100.7:8388/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dexample.com#SS")
+	if err != nil || ss.Method != "chacha20-ietf-poly1305" || ss.UUID != "secret" || ss.Port != 8388 || ss.Plugin != "obfs-local" ||
+		ss.PluginOpts != "obfs=http;obfs-host=example.com" || ss.Name != "SS" {
+		t.Fatalf("ss: %+v %v", ss, err)
+	}
+	if o := ss.outbound("s"); o["type"] != "shadowsocks" || o["plugin"] != "obfs-local" {
+		t.Fatalf("ss outbound: %v", o)
+	}
+	s22, err := parseVless("ss://2022-blake3-aes-128-gcm:a2V5MTIzNDU2Nzg5MDEyMw%3D%3D@ss.example.com:443#2022")
+	if err != nil || s22.UUID != "a2V5MTIzNDU2Nzg5MDEyMw==" {
+		t.Fatalf("ss2022: %+v %v", s22, err)
+	}
+	legacy, err := parseVless("ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pw@203.0.113.5:8000")) + "#old")
+	if err != nil || legacy.Server != "203.0.113.5" || legacy.Port != 8000 || legacy.UUID != "pw" {
+		t.Fatalf("ss legacy: %+v %v", legacy, err)
+	}
+	if _, err := parseVless("ss://YWVzLTEyOC1jZmI6cGFzcw@h:8388#old"); err == nil {
+		t.Fatal("устаревший шифр должен быть отвергнут")
+	}
+	servers := []map[string]any{tr.outbound("a"), ss.outbound("b"), s22.outbound("c")}
+	cfg := buildVPNConfig(serverGroup(servers, autoTag), true, map[string]string{}, 9090, "s", nil, nil)
+	if err := CheckConfig(cfg); err != nil {
+		t.Fatalf("sing-box не принял настройки: %v\n%s", err, cfg)
+	}
+}

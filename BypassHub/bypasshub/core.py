@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import awg, github, lockdown, selfupdate, tgproxy, vpn, winutil, zapret
+from . import awg, github, lockdown, selfupdate, tgproxy, vpn, winutil, xray, zapret
 from .applearn import AppLearner
 from .awg import AwgManager
 from .killswitch import LINUX_MARK, KillSwitch, Plan
@@ -70,10 +70,16 @@ class Core:
         self.paths = paths
         paths.ensure()
         self.settings = Settings(paths.settings)
+        from . import i18n
+        i18n.set_lang(self.settings.get("app", "lang") or "ru")
         self.zapret = ZapretManager(paths.zapret, paths.winws_log)
         self.tg = TgProxyManager(paths.tgproxy)
         self.singbox = VpnManager(paths.singbox, paths.vpn_log)
         self.awg = AwgManager(paths.amneziawg)
+        self.awg.on_handshake = self._awg_handshake
+        self._awg_switches = 0              # сколько раз подряд переключались на другой сервер AmneziaWG
+        from .xray import XrayManager
+        self.xray = XrayManager(paths.xray, paths.xray_log)
         # Все операции, меняющие состояние, выполняются по одной
         self.lock = threading.RLock()
         self.last_updates: List[UpdateInfo] = []
@@ -87,6 +93,8 @@ class Core:
         self._svc_watch: Dict[str, Dict[str, float]] = {}
         self.zapret_testing = False         # идёт подбор стратегии — слежение zapret не перезапускает
         self.network = ""                   # имя текущей сети (для стратегии zapret «по сети»)
+        from .profiles import Stats
+        self.stats = Stats(paths.root / "stats.json")  # трафик по дням и журнал событий
         self._watch_thread: Optional[threading.Thread] = None
         self._watch_fails = 0
         self._watch_next = 0.0
@@ -322,16 +330,18 @@ class Core:
         ru_direct = bool(s.get("vpn", "ru_direct"))
         port = int(s.get("vpn", "proxy_port"))
         exclude = vpn.clean_exe_names(s.get("vpn", "exclude_apps") or []) if mode == "tun" else []
+        sites = dict(sites_proxy=s.get("vpn", "sites_proxy") or [], sites_direct=s.get("vpn", "sites_direct") or [])
         ks = self.killswitch_wanted(mode)
         mark = LINUX_MARK if ks and winutil.IS_LINUX else 0
         tun = dict(tunnel_addrs=[vpn.TUN_ADDRESS], tunnel_ifaces=[vpn.INTERFACE_NAME])
         if profile is not None and profile.kind == "awg":
             conf = awg.parse_conf(profile.data, profile.name)
-            # раздельное туннелирование, режим прокси и программы мимо VPN — через sing-box поверх туннеля;
-            # в Linux — всегда: туннель там отдаёт SOCKS5, а не сетевой адаптер
-            split = ru_direct or mode == "proxy" or bool(exclude) or winutil.IS_LINUX
+            # раздельное туннелирование, режим прокси, программы и сайты мимо VPN — через sing-box поверх
+            # туннеля; в Linux — всегда: туннель там отдаёт SOCKS5, а не сетевой адаптер
+            split = ru_direct or mode == "proxy" or bool(exclude) or bool(sites["sites_direct"]) or winutil.IS_LINUX
             self._ensure_engines(split, True, progress)
             self.singbox.stop()
+            self.xray.stop()
             if not split:
                 # без своего kill switch клиента AmneziaWG: локальная сеть доступна, а интернет мимо
                 # туннеля при включённом kill switch закрывает BypassHub
@@ -349,7 +359,7 @@ class Core:
             socks = self.awg.start(conf, split=True)
             outbound = vpn.socks_outbound(socks) if winutil.IS_LINUX else vpn.awg_outbound(awg.TUNNEL_NAME)
             try:
-                self.singbox.start(outbound, profile.name, mode, ru_direct, port, bypass, exclude, mark=mark)
+                self.singbox.start(outbound, profile.name, mode, ru_direct, port, bypass, exclude, mark=mark, **sites)
             except Exception:
                 self.awg.stop()
                 raise
@@ -358,13 +368,29 @@ class Core:
             # все серверы VLESS — одной группой: можно переключаться на лету и выбрать «авто»
             self._ensure_engines(True, False, progress)
             self.awg.stop()
-            servers = [vpn.outbound(vpn.parse_vless(p.data), tag=p.id) for p in self.vpn_vless()]
+            keys = [(p, vpn.parse_vless(p.data)) for p in self.vpn_vless()]
+            via_xray = [k for _, k in keys if k.needs_xray]
+            if via_xray:  # XHTTP и шифрование VLESS — через Xray (см. xray.py)
+                if not self.xray.is_installed():
+                    self.install(self.check_xray(), progress)
+                for k in via_xray:
+                    k.local_port = vpn._free_port()
+                self.xray.start(via_xray)
+                if mode == "tun":  # соединения самого Xray с серверами — напрямую, не обратно в VPN
+                    exclude = exclude + [xray.EXE_NAME]
+            else:
+                self.xray.stop()
+            servers = [vpn.outbound(k, tag=p.id) for p, k in keys]
             selected = vpn.AUTO_TAG if auto or profile is None else profile.id
             name = "Авто — лучший сервер" if selected == vpn.AUTO_TAG else profile.name
             self._killswitch_set(ks, lambda: Plan(apps=[self.singbox.exe], **tun))
-            self.singbox.start(vpn.server_group(servers, selected), name, mode, ru_direct, port,
-                               exclude_apps=exclude, mark=mark)
-            self._vpn_parts = ("singbox",)
+            try:
+                self.singbox.start(vpn.server_group(servers, selected), name, mode, ru_direct, port,
+                                   exclude_apps=exclude, mark=mark, **sites)
+            except Exception:
+                self.xray.stop()
+                raise
+            self._vpn_parts = ("singbox", "xray") if via_xray else ("singbox",)
 
     # ------------------------------------------------------------ kill switch и переподключение
     def killswitch_wanted(self, mode: Optional[str] = None) -> bool:
@@ -483,6 +509,8 @@ class Core:
             return False
         if "awg" in parts and not (aw or self.awg.status()).running:
             return False
+        if "xray" in parts and not self.xray.running():
+            return False
         return True
 
     def start_watchdog(self) -> None:
@@ -533,6 +561,7 @@ class Core:
                     continue
                 if st["fails"] == 0:
                     log.warning("%s неожиданно остановился — запускаю снова", title)
+                    self.stats.event(f"{title} остановился — запущен снова", "watch")
                 try:
                     start()
                 except Exception as exc:
@@ -545,6 +574,46 @@ class Core:
                     log.info("%s снова работает", title)
         finally:
             self.lock.release()
+
+    def _awg_next(self) -> Optional[Profile]:
+        """Следующий сервер AmneziaWG после выбранного — если выбран AmneziaWG, автопереключение включено и
+        ещё не перепробованы все."""
+        cur = self.vpn_active()
+        if cur is None or cur.kind != "awg" or not self.settings.get("vpn", "awg_failover"):
+            return None
+        awgs = [p for p in self.vpn_profiles() if p.kind == "awg"]
+        if len(awgs) < 2 or self._awg_switches >= len(awgs) - 1:
+            return None
+        i = next((n for n, p in enumerate(awgs) if p.id == cur.id), 0)
+        return awgs[(i + 1) % len(awgs)]
+
+    def _awg_switch(self, why: str) -> bool:
+        nxt, cur = self._awg_next(), self.vpn_active()
+        if nxt is None or cur is None:
+            return False
+        self._awg_switches += 1
+        log.warning("AmneziaWG: «%s» %s — переключаюсь на «%s»", cur.name, why, nxt.name)
+        self.stats.event(f"AmneziaWG: «{cur.name}» {why} — переключился на «{nxt.name}»", "vpn")
+        self.vpn_select(nxt.id)
+        return True
+
+    def _awg_handshake(self, ok: bool) -> None:
+        """Итог проверки после запуска туннеля: сервер не ответил — пробуем следующий сервер AmneziaWG."""
+        if ok:
+            self._awg_switches = 0
+            return
+        if not self.settings.get("vpn", "enabled") or not self._awg_next():
+            return
+
+        def switch():
+            with self.lock:
+                if not self.settings.get("vpn", "enabled") or not self._awg_switch("не отвечает"):
+                    return
+                try:
+                    self._vpn_start()
+                except Exception as exc:
+                    log.error("AmneziaWG: следующий сервер не подключился: %s", exc)
+        threading.Thread(target=switch, daemon=True, name="awg-failover").start()
 
     def watch_once(self) -> None:
         """VPN неожиданно остановился (упал движок, служба туннеля) — подключаем его снова.
@@ -567,6 +636,9 @@ class Core:
                 self._vpn_start()
             except Exception as exc:
                 self._watch_fails += 1
+                if self._watch_fails >= 2 and self._awg_switch("не подключается"):
+                    self._watch_fails, self._watch_next = 0, 0.0  # следующий сервер — сразу, на следующей проверке
+                    return
                 delay = min(RECONNECT_MAX_DELAY, WATCH_INTERVAL * 2 ** (self._watch_fails - 1))
                 self._watch_next = time.monotonic() + delay
                 log.error("VPN не подключился: %s — следующая попытка через %d с", exc, delay)
@@ -587,6 +659,8 @@ class Core:
         first = not self.network
         self.network = name
         log.info("Сеть: %s", name)
+        self.stats.event(f"Сеть: {name}", "network")
+        threading.Thread(target=self._network_profile, args=(name,), daemon=True, name="net-profile").start()
         saved = (self.settings.get("zapret", "networks") or {}).get(name) or {}
         strategy = saved.get("strategy") or ""
         if not strategy or self.zapret_testing or not (self.zapret.root / strategy).exists():
@@ -609,6 +683,19 @@ class Core:
         finally:
             self.lock.release()
         return strategy
+
+    def _network_profile(self, name: str) -> None:
+        """Пришли в сеть, к которой привязан профиль, — включить его (что уже как в профиле, не трогается)."""
+        from . import profiles
+        prof = profiles.for_network(self.settings, name)
+        if prof is None or not self.settings.get("profiles", "auto"):
+            return
+        try:
+            done = profiles.apply(self, prof)
+            self.stats.event(f"Профиль «{prof['name']}» — сеть «{name}»" + (f": {', '.join(done)}" if done else ""),
+                             "profile")
+        except Exception as exc:
+            log.error("Профиль «%s»: %s", prof["name"], exc)
 
     def remember_network_strategy(self) -> None:
         """Текущая стратегия (и режим YouTube WS) — рабочая для этой сети."""
@@ -673,6 +760,7 @@ class Core:
             self.settings.set("zapret", "enabled", True)
             zm.start(best.name, mode)
             log.info("Автоподбор: выбрана %s — %d из %d проверок%s", best.name, best.ok, best.total, ws_note)
+            self.stats.event(f"zapret: подобрана стратегия {best.name.removesuffix('.bat')}", "zapret")
         finally:
             self.zapret_testing = False
         self.remember_network_strategy()
@@ -721,11 +809,13 @@ class Core:
                     steps.append(f"TG прокси не запустился: {exc}")
         for step in steps:
             log.info("Починка: %s", step)
+        self.stats.event("Починка интернета" + (f": {', '.join(steps)}" if steps else ""), "repair")
         return steps
 
     def vpn_enable(self, progress: Optional[ProgressCb] = None) -> None:
         with self.lock:
             self.settings.set("vpn", "enabled", True)
+            self._awg_switches = 0
             try:
                 self._vpn_start(progress)
             except Exception:
@@ -741,6 +831,7 @@ class Core:
             try:
                 self.singbox.stop()
                 self.awg.stop()
+                self.xray.stop()
             finally:
                 self._killswitch_idle()
 
@@ -796,7 +887,7 @@ class Core:
             for p in vless:
                 try:
                     servers.append(vpn.outbound(vpn.parse_vless(p.data), tag=p.id))
-                except ValueError:
+                except (ValueError, RuntimeError):  # сервер через Xray — его задержку меряем по TCP
                     pass
             delays = self.singbox.probe_delays(servers)
             if delays:  # ни одного ответа — скорее сбой самой проверки: тогда как раньше, по TCP
@@ -900,6 +991,14 @@ class Core:
             return UpdateInfo("singbox", "VPN: sing-box", installed, "", None, str(exc))
         return UpdateInfo("singbox", "VPN: sing-box", installed, rel.version, rel)
 
+    def check_xray(self) -> UpdateInfo:
+        installed = self.xray.local_version() if self.xray.is_installed() else ""
+        try:
+            rel = xray.latest_release()
+        except Exception as exc:
+            return UpdateInfo("xray", "VPN: Xray", installed, "", None, str(exc))
+        return UpdateInfo("xray", "VPN: Xray", installed, rel.version, rel)
+
     def check_awg(self) -> UpdateInfo:
         installed = self.awg.local_version() if self.awg.is_installed() else ""
         if winutil.IS_LINUX and installed:  # встроен в BypassHub — обновляется вместе с ним
@@ -916,6 +1015,8 @@ class Core:
         if self.singbox.is_installed():
             infos.append(self.check_singbox())
             self.singbox.update_rule_sets()  # базы раздельного туннелирования, если устарели
+        if self.xray.is_installed():
+            infos.append(self.check_xray())
         if self.awg.is_installed() and not winutil.IS_LINUX:  # в Linux AmneziaWG обновляет менеджер пакетов
             infos.append(self.check_awg())
         if self.settings.get("updates", "self_update"):
@@ -947,6 +1048,8 @@ class Core:
                 self.singbox.install_release(info.release, self.paths.downloads, cb)
             elif info.component == "awg":
                 self.awg.install_release(info.release, self.paths.downloads, cb)
+            elif info.component == "xray":
+                self.xray.install_release(info.release, self.paths.downloads, cb)
             else:
                 asset = tgproxy.choose_asset(self.settings.get("tg", "asset"))
                 self.tg.install_release(info.release, asset, self.paths.downloads, cb)
@@ -1225,6 +1328,7 @@ class Core:
             try:
                 self.singbox.stop()
                 self.awg.stop()
+                self.xray.stop()
             except Exception as exc:
                 log.warning("Остановка VPN при выходе: %r", exc)
             self._killswitch_off()

@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from .. import ui
-from . import changelog, home, log_page, settings, tg, updates, vpn, zapret
+from . import changelog, history, home, log_page, profiles, settings, tg, traffic, updates, vpn, zapret
 
 MODULES = {"zapret": zapret, "tg": tg, "vpn": vpn, "updates": updates, "changelog": changelog,
-           "settings": settings, "log": log_page, "home": home}
+           "settings": settings, "log": log_page, "home": home, "traffic": traffic,
+           "profiles": profiles, "history": history}
 home_state = home.state
 
 def build(app, page: str) -> Dict[str, Any]:
@@ -28,6 +29,9 @@ def act(app, page: str, action: str, value: Any = None) -> Dict[str, Any]:
         keys = [k for k, on in (value or {}).items() if on]
         app.core.settings.set("ui", "expanded", keys)
         return {}
+    if action == "app.lang":  # язык: в Настройках и в мастере первого запуска
+        from .settings import _lang
+        return _lang(app, value)
     if action == "sheet.close":
         if app.sheet is None or app.sheet.on_close():
             app.sheet = None

@@ -28,7 +28,7 @@ window.Forms = (() => {
           `<button class="${o === it.value ? "on" : ""}" data-value="${esc(o)}">${esc(o)}</button>`).join("")}</div>`);
       case "select":
         return field(it, `<div class="select"><select data-change="${esc(it.id)}">${it.options.map((o) =>
-          `<option ${o === it.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${icon("chevron")}</div>`);
+          `<option value="${esc(o)}" ${o === it.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${icon("chevron")}</div>`);
       case "input":
         return field(it, `<div class="input-row"><input ${attr({ class: "input" + (it.mono ? " mono" : ""), "data-input": it.id,
           value: it.value ?? "", placeholder: it.placeholder, style: it.width ? `max-width:${it.width}px` : undefined,
@@ -73,6 +73,14 @@ window.Forms = (() => {
         return `<div class="progress"><span style="width:${Math.round((it.value || 0) * 100)}%"></span></div>`;
       case "qr":
         return `<div class="qr"><img src="${it.src}" alt="QR-код"><ol>${(it.steps || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>`;
+      case "bars": {  // столбики по дням: value — всего, part — из них через VPN
+        const max = Math.max(1, ...it.bars.map((x) => x.value));
+        return `<div class="bars">${it.bars.map((x) => `<div class="dbar" title="${esc(x.tip || "")}">
+          <div class="dcol"><span class="dall" style="height:${(x.value / max * 100).toFixed(1)}%">
+            <span class="dpart" style="height:${x.value ? (x.part / x.value * 100).toFixed(1) : 0}%"></span></span></div>
+          <small>${esc(x.label)}</small></div>`).join("")}</div>
+          ${it.legend ? `<div class="bars-legend"><span><i class="all"></i>${esc(it.legend[0])}</span><span><i class="part"></i>${esc(it.legend[1])}</span></div>` : ""}`;
+      }
       case "image":
         return `<div class="qr"><img src="${it.src}" alt=""><p class="text muted">${esc(it.caption || "")}</p></div>`;
       default:

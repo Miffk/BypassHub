@@ -37,16 +37,22 @@ data class VlessKey(
     val hopInterval: Int = 0,      // с
     val upMbps: Int = 0,
     val downMbps: Int = 0,
+    // Shadowsocks (protocol = "shadowsocks"): пароль — в uuid
+    val method: String = "",
+    val plugin: String = "",
+    val pluginOpts: String = "",
 ) {
-    val label: String get() = if (protocol == "hysteria2") "Hysteria2" else "VLESS"
+    val label: String get() = Keys.protocolLabel(protocol)
 
     val summary: String
         get() {
             if (protocol == "hysteria2") return "$server:$port · Hysteria2" + if (obfsPassword.isNotEmpty()) " · salamander" else ""
+            if (protocol == "shadowsocks") return "$server:$port · Shadowsocks · $method" + if (plugin.isNotEmpty()) " · $plugin" else ""
             val sec = mapOf("reality" to "Reality", "tls" to "TLS", "none" to "без TLS")[security] ?: security
             val tr = mapOf("tcp" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "http" to "HTTP/2",
                 "httpupgrade" to "HTTPUpgrade")[transport] ?: transport
-            return "$server:$port · $sec · $tr"
+            val head = if (protocol == "trojan") "Trojan · " else ""
+            return "$server:$port · $head$sec · $tr"
         }
 
     private fun hysteria2Outbound(tag: String): JSONObject {
@@ -72,10 +78,22 @@ data class VlessKey(
     /** Исходящее sing-box для этого сервера. */
     fun outbound(tag: String): JSONObject {
         if (protocol == "hysteria2") return hysteria2Outbound(tag)
-        val ob = JSONObject()
-            .put("type", "vless").put("tag", tag).put("server", server).put("server_port", port)
-            .put("uuid", uuid).put("packet_encoding", "xudp")
-        if (flow.isNotEmpty()) ob.put("flow", flow)
+        if (protocol == "shadowsocks") {
+            val ss = JSONObject().put("type", "shadowsocks").put("tag", tag).put("server", server)
+                .put("server_port", port).put("method", method).put("password", uuid)
+            if (plugin.isNotEmpty()) {
+                ss.put("plugin", plugin)
+                if (pluginOpts.isNotEmpty()) ss.put("plugin_opts", pluginOpts)
+            }
+            return ss
+        }
+        val ob = JSONObject().put("tag", tag).put("server", server).put("server_port", port)
+        if (protocol == "trojan") {
+            ob.put("type", "trojan").put("password", uuid)
+        } else {
+            ob.put("type", "vless").put("uuid", uuid).put("packet_encoding", "xudp")
+            if (flow.isNotEmpty()) ob.put("flow", flow)
+        }
         if (security == "tls" || security == "reality") {
             val tls = JSONObject().put("enabled", true)
             val serverName = sni.ifEmpty { if (isIp(server)) "" else server }
@@ -149,10 +167,83 @@ object Keys {
 
     fun isHysteria2(data: String) = HYSTERIA2_SCHEMES.any { data.trim().lowercase().startsWith(it) }
 
+    fun protocolLabel(protocol: String) =
+        mapOf("hysteria2" to "Hysteria2", "trojan" to "Trojan", "shadowsocks" to "Shadowsocks")[protocol] ?: "VLESS"
+
+    /** Вид сервера по ключу — для списка: VLESS, Trojan, Shadowsocks или Hysteria2. */
+    fun kindLabel(data: String): String {
+        val l = data.trim().lowercase()
+        return when {
+            isHysteria2(l) -> "Hysteria2"
+            l.startsWith("trojan://") -> "Trojan"
+            l.startsWith("ss://") -> "Shadowsocks"
+            else -> "VLESS"
+        }
+    }
+
+    private val SS_METHODS = setOf("2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+        "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "none")
+    private val SS_PLUGINS = mapOf("obfs-local" to "obfs-local", "simple-obfs" to "obfs-local", "v2ray-plugin" to "v2ray-plugin")
+
+    private fun b64Text(text: String): String? = try {
+        val bytes = b64(text.trim().trimEnd('='))
+        val s = String(bytes, Charsets.UTF_8)
+        if (s.contains('\uFFFD')) null else s
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Shadowsocks: ss://base64(шифр:пароль)@host:port/?plugin=…#имя (SIP002), ss://шифр:пароль@… или
+     *  старый ss://base64(шифр:пароль@host:port)#имя. */
+    fun parseSS(raw: String): VlessKey {
+        val fragment = if (raw.contains('#')) decode(raw.substringAfter('#')) else ""
+        var rest = raw.substringBefore('#').substring(5)
+        if (!rest.contains('@')) {
+            val dec = b64Text(rest.substringBefore('?').substringBefore('/'))
+            if (dec == null || !dec.contains('@')) throw KeyException("Ключ Shadowsocks не разобран")
+            rest = dec
+        }
+        val userinfo = rest.substringBeforeLast('@')
+        val hostPart = rest.substringAfterLast('@')
+        val plain = decode(userinfo)
+        val creds = if (plain.contains(':')) plain else b64Text(userinfo).orEmpty()
+        val method = creds.substringBefore(':', "").trim().lowercase()
+        val password = creds.substringAfter(':', "")
+        if (method.isEmpty() || password.isEmpty()) throw KeyException("В ключе Shadowsocks нет шифра или пароля")
+        val authority = hostPart.substringBefore('?').substringBefore('/')
+        val server: String
+        val portText: String
+        if (authority.startsWith("[")) {
+            server = authority.substringAfter("[").substringBefore("]")
+            portText = authority.substringAfter("]:", "")
+        } else {
+            server = authority.substringBeforeLast(":")
+            portText = if (authority.contains(":")) authority.substringAfterLast(":") else ""
+        }
+        val port = portText.toIntOrNull() ?: -1
+        if (server.isEmpty() || port <= 0 || port > 65535) throw KeyException("В ключе Shadowsocks нет адреса сервера или порта")
+        if (method !in SS_METHODS) {
+            throw KeyException("Шифр Shadowsocks «$method» устарел и не поддерживается — попросите у VPN-сервиса ключ " +
+                "с aes-256-gcm, chacha20-ietf-poly1305 или 2022-blake3")
+        }
+        val query = if (hostPart.contains('?')) hostPart.substringAfter('?') else ""
+        var pluginText = ""
+        query.split("&").filter { it.startsWith("plugin=") }.forEach { pluginText = decode(it.substringAfter("=")) }
+        val pluginName = pluginText.substringBefore(';')
+        val opts = if (pluginText.contains(';')) pluginText.substringAfter(';') else ""
+        if (pluginName.isNotEmpty() && pluginName !in SS_PLUGINS) {
+            throw KeyException("Плагин Shadowsocks «$pluginName» не поддерживается (подходят obfs-local и v2ray-plugin)")
+        }
+        return VlessKey(uri = raw, name = fragment.trim().ifEmpty { "$server:$port" }, server = server, port = port,
+            uuid = password, transport = "", protocol = "shadowsocks", method = method,
+            plugin = SS_PLUGINS[pluginName].orEmpty(), pluginOpts = opts)
+    }
+
     /** Ключ сервера для sing-box: vless:// или hysteria2:// (hy2://). */
     fun isKeyLine(line: String): Boolean {
         val l = line.lowercase()
-        return l.startsWith("vless://") || HYSTERIA2_SCHEMES.any { l.startsWith(it) }
+        return l.startsWith("vless://") || l.startsWith("trojan://") || l.startsWith("ss://") ||
+            HYSTERIA2_SCHEMES.any { l.startsWith(it) }
     }
 
     private fun leadInt(s: String?): Int = Regex("^\\s*(\\d+)").find(s ?: "")?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -208,16 +299,21 @@ object Keys {
 
     fun parseVless(uriText: String): VlessKey {
         val raw = uriText.trim()
-        if (HYSTERIA2_SCHEMES.any { raw.lowercase().startsWith(it) }) return parseHysteria2(raw)
-        if (!raw.lowercase().startsWith("vless://")) throw KeyException("Это не ключ VLESS — он должен начинаться с vless://")
+        val low = raw.lowercase()
+        if (HYSTERIA2_SCHEMES.any { low.startsWith(it) }) return parseHysteria2(raw)
+        if (low.startsWith("ss://")) return parseSS(raw)
+        val trojan = low.startsWith("trojan://")
+        if (!trojan && !low.startsWith("vless://")) {
+            throw KeyException("Это не ключ VPN — он должен начинаться с vless://, trojan://, ss:// или hysteria2://")
+        }
         val hashIdx = raw.indexOf('#')
         val fragment = if (hashIdx >= 0) decode(raw.substring(hashIdx + 1)) else ""
         val body = if (hashIdx >= 0) raw.substring(0, hashIdx) else raw
-        val noScheme = body.substring(8)
+        val noScheme = body.substring(body.indexOf("://") + 3)
         val authority = noScheme.substringBefore('?').substringBefore('/')
         val query = if (noScheme.contains('?')) noScheme.substringAfter('?') else ""
         val at = authority.lastIndexOf('@')
-        if (at <= 0) throw KeyException("В ключе нет идентификатора (UUID)")
+        if (at <= 0) throw KeyException("В ключе нет идентификатора (UUID) или пароля")
         val uuid = decode(authority.substring(0, at)).trim()
         val hostPort = authority.substring(at + 1)
         val server: String
@@ -239,7 +335,7 @@ object Keys {
             val v = if (it.contains("=")) it.substringAfter("=") else ""
             q[decode(k)] = decode(v).trim()
         }
-        val encryption = (q["encryption"] ?: "none").lowercase()
+        val encryption = if (trojan) "none" else (q["encryption"] ?: "none").lowercase()
         if (encryption.isNotEmpty() && encryption != "none") {
             throw KeyException("Шифрование VLESS «$encryption» пока не поддерживается")
         }
@@ -253,7 +349,8 @@ object Keys {
         if (transport == "tcp" && (q["headerType"] ?: "none").lowercase() !in setOf("", "none")) {
             throw KeyException("Маскировка TCP под HTTP (headerType=http) не поддерживается")
         }
-        val security = (q["security"] ?: "none").lowercase().ifEmpty { "none" }
+        val defSecurity = if (trojan) "tls" else "none"
+        val security = (q["security"] ?: defSecurity).lowercase().ifEmpty { defSecurity }
         if (security !in setOf("none", "tls", "reality")) throw KeyException("Тип защиты «$security» не поддерживается")
         var flow = q["flow"] ?: ""
         if (flow.startsWith("xtls-rprx-vision")) flow = "xtls-rprx-vision"
@@ -266,6 +363,7 @@ object Keys {
             alpn = (q["alpn"] ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() },
             insecure = (q["allowInsecure"] ?: q["insecure"] ?: "").lowercase() in setOf("1", "true"),
             path = q["path"].orEmpty(), host = q["host"].orEmpty(), serviceName = q["serviceName"].orEmpty(),
+            protocol = if (trojan) "trojan" else "vless",
         )
         if (security == "reality") {
             if (key.publicKey.isEmpty()) throw KeyException("В ключе Reality нет открытого ключа сервера (pbk)")
@@ -651,7 +749,7 @@ object Keys {
             keys.forEach { out.profiles.add(vlessProfile(it)) }
             out.problems.addAll(problems)
             if (keys.isEmpty() && problems.isEmpty() && out.profiles.isEmpty() && out.subscriptions.isEmpty()) {
-                out.problems.add("Не нашёл ключей. Подходят vless://…, hysteria2://…, vpn://… (AmneziaVPN), конфиг AmneziaWG или ссылка на подписку.")
+                out.problems.add("Не нашёл ключей. Подходят vless://…, trojan://…, ss://…, hysteria2://…, vpn://… (AmneziaVPN), конфиг AmneziaWG или ссылка на подписку.")
             }
         }
         return out

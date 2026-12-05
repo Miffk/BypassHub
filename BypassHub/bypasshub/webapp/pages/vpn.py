@@ -1,4 +1,4 @@
-"""Страница VPN (как qtui/vpn_page.py): серверы и подписки, добавление ключей, режим, kill switch,
+"""Страница VPN: серверы и подписки, добавление ключей, режим, kill switch,
 программы мимо VPN, движки."""
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 from ... import vpn, winutil
 from ...killswitch import KILLSWITCH_DETAILS, KILLSWITCH_INTRO, STRICT_DETAILS, STRICT_INTRO
 from .. import ui
+from .settings import _lockdown, lockdown_toggle
 from .home import KIND_LABELS, _country, vpn_state
 
 PROXY_HINT = ("«Весь трафик» — через VPN идёт всё (виртуальный сетевой адаптер). «Системный прокси» — только "
@@ -84,11 +85,15 @@ def build(app):
             "самый быстрый сервер VLESS или Hysteria2."))
 
     blocks.append(ui.section("Добавить сервер", [
-        ui.textarea("key", "", "vless://…  hysteria2://…  vpn://…  или ссылка на подписку https://…", rows=2),
+        ui.textarea("key", "", "vless://…  trojan://…  ss://…  hysteria2://…  vpn://…  или ссылка на подписку https://…", rows=2),
         ui.buttons(ui.button("add", "Добавить", primary=True, collect=True, disabled="add" in app.busy),
                    ui.button("add.clipboard", "Вставить из буфера"), ui.button("add.files", "Файлы .conf…",
-                                                                               icon="folder")),
-    ], help="Ключ vless://… или hysteria2://…, ключ AmneziaVPN vpn://… (AmneziaVPN → «Поделиться»), конфиг "
+                                                                               icon="folder"),
+                   ui.button("phone.from", "С телефона", icon="phone",
+                             tip="Открыть на телефоне страничку по QR-коду и прислать оттуда ключи"),
+                   ui.button("phone.to", "На телефон", icon="phone",
+                             tip="Показать серверы QR-кодами для телефона")),
+    ], help="Ключ vless://…, trojan://…, ss://… (Shadowsocks) или hysteria2://…, ключ AmneziaVPN vpn://… (AmneziaVPN → «Поделиться»), конфиг "
             "AmneziaWG (.conf) или ссылка на подписку https://… от VPN-сервиса. Можно несколько ключей сразу — по "
             "одному на строку.<br><br>Ключ — это пароль от вашего сервера: не публикуйте его и не отправляйте "
             "посторонним."))
@@ -104,15 +109,22 @@ def build(app):
                        ".ru, .рф, .su со всеми поддоменами, российские IP-адреса и российские сервисы на «нерусских» "
                        "доменах (VK, Яндекс, банки и др.) по базам roscomvpn. YouTube, Telegram, GitHub и Google Play "
                        "всегда идут через VPN."),
+        ui.toggle("awg_failover", "AmneziaWG: сервер не отвечает — переключиться на другой",
+                  s.get("vpn", "awg_failover"),
+                  help="Если выбранный сервер AmneziaWG не ответил на подключение или туннель не поднимается, "
+                       "BypassHub сам переключится на следующий сервер AmneziaWG из списка (и так по кругу, пока "
+                       "не найдёт рабочий).")
+        if sum(1 for p in core.vpn_profiles() if p.kind == "awg") > 1 else None,
         ui.toggle("killswitch", "Kill switch: без VPN — без интернета", s.get("vpn", "killswitch"),
                   help=KILLSWITCH_INTRO + "<br><br>" + KILLSWITCH_DETAILS),
         ui.toggle("strict", "Строгий режим: без интернета, даже когда VPN выключен",
                   s.get("vpn", "killswitch_strict") or core.lockdown_enabled(),
                   help=STRICT_INTRO + "<br><br>" + STRICT_DETAILS, disabled=core.lockdown_enabled(),
-                  hint="Включён сверхстрогим режимом (Настройки → Режим разработчика)" if core.lockdown_enabled() else "",
+                  hint="Включён сверхстрогим режимом (ниже)" if core.lockdown_enabled() else "",
                   confirm_on="Строгий режим: пока VPN выключен, интернет будет закрыт для всех программ, кроме "
                              "BypassHub и локальной сети. Он откроется, когда вы включите VPN или закроете "
                              "BypassHub.\n\nВключить?"),
+        lockdown_toggle(app),
     ]))
 
     names, custom = _exclude_state(core)
@@ -131,7 +143,11 @@ def build(app):
 
     sb, aw = core.singbox, core.awg
     blocks.append(ui.section("Движки и журнал", [
-        ui.text("sing-box (VLESS, Hysteria2): " + (sb.local_version() if sb.is_installed() else "скачается при включении")),
+        ui.text("Xray (ключи XHTTP): " + (core.xray.local_version() if core.xray.is_installed()
+                                          else "скачается сам при подключении к такому серверу"))
+        if core.xray.is_installed() or any(p.kind == "vless" and "xhttp" in p.data.lower() for p in core.vpn_profiles())
+        else None,
+        ui.text("sing-box (VLESS, Trojan, Shadowsocks, Hysteria2): " + (sb.local_version() if sb.is_installed() else "скачается при включении")),
         ui.text("AmneziaWG: " + (aw.local_version() if aw.is_installed() else "скачается при включении")),
         ui.text("Базы roscomvpn: " + (_rules_age(sb) or "скачаются при включении")),
         ui.buttons(ui.button("log", "Лог VPN"), ui.button("restart", "Перезапустить VPN")),
@@ -320,10 +336,22 @@ def _log(app, _):
     return ui.info("Лог появится после первого включения VPN.")
 
 
+def _sheet(app, which):
+    from .transfer import FromPhoneSheet, ToPhoneSheet
+    if app.sheet is not None:
+        app.sheet.on_close()
+    app.sheet = FromPhoneSheet(app) if which == "from" else ToPhoneSheet(app)
+    return {}
+
+
 ACTIONS = {
     "add": _add, "add.clipboard": _add_clipboard, "add.files": _add_files, "rename": _rename,
     "rename.do": _rename_do, "remove": _remove, "sub.remove": _sub_remove, "subs.refresh": _subs_refresh,
     "mode": _mode, "port.apply": _port, "strict": _strict, "exclude": _exclude_check, "exclude.add": _exclude_add,
     "exclude.remove": _exclude_remove, "exclude.pick": _exclude_pick, "log": _log,
     "restart": lambda app, v: app.toggle("vpn", True),
+    "phone.from": lambda app, v: _sheet(app, "from"),
+    "lockdown": lambda app, v: _lockdown(app, v),
+    "phone.to": lambda app, v: _sheet(app, "to"),
+    "awg_failover": lambda app, v: app.core.settings.set("vpn", "awg_failover", bool(v)) or {},
 }

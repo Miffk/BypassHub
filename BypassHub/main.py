@@ -76,8 +76,9 @@ def main() -> int:
     ap.add_argument("--data-dir", type=Path, default=None,
                     help="папка данных (по умолчанию C:\\ProgramData\\BypassHub, в Linux ~/.local/share/BypassHub)")
     ap.add_argument("--wait-pid", type=int, default=0, help=argparse.SUPPRESS)  # после самообновления
-    ap.add_argument("--classic-ui", action="store_true", help="старый интерфейс (Tk) вместо Qt")
-    ap.add_argument("--qt-ui", action="store_true", help="прежнее окно (Qt) вместо нового (HTML)")
+    # прежние окна (Tk и Qt) убраны в 2.0: ключи принимаются, чтобы старые ярлыки не ломали запуск
+    ap.add_argument("--classic-ui", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--qt-ui", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--action", choices=sorted(ACTIONS), default=None,
                     help="передать запущенному BypassHub действие (для своих горячих клавиш в Linux)")
     ap.add_argument("--root-helper", metavar="DATA_DIR", default=None, help=argparse.SUPPRESS)
@@ -127,24 +128,31 @@ def main() -> int:
 
     core = Core(paths)
     minimized = args.minimized or minimized_by_action or bool(core.settings.get("app", "start_minimized"))
-    if not args.classic_ui and not args.qt_ui and core.settings.get("app", "ui") != "qt":
-        # новое окно на HTML (Windows — движок Edge WebView2, Linux — QtWebEngine); не запустилось — прежнее окно Qt
-        try:
-            from bypasshub.webapp.window import run as run_web
-            return run_web(core, start_minimized=minimized)
-        except Exception as exc:
-            log.error("Новый интерфейс не запустился, открываю прежний: %r", exc)
-    if not args.classic_ui:
-        try:
-            from bypasshub.qtui.app import run
-        except Exception as exc:  # Qt не загрузился — открываем прежнее окно, а не падаем
-            log.error("Интерфейс Qt не запустился, открываю старый: %r", exc)
-        else:
-            return run(core, start_minimized=minimized)
-    from bypasshub.gui.app import App
-    app = App(core, start_minimized=minimized)
-    app.mainloop()
-    return 0
+    # окно на HTML: Windows — движок Edge WebView2, Linux — QtWebEngine
+    try:
+        from bypasshub.webapp.window import run as run_web
+        return run_web(core, start_minimized=minimized)
+    except Exception as exc:
+        log.error("Окно не запустилось: %r\n%s", exc, traceback.format_exc())
+        _window_failed(exc)
+        return 1
+
+
+WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # установщик Microsoft Edge WebView2
+
+
+def _window_failed(exc: BaseException) -> None:
+    """Окно не открылось. В Windows почти всегда — нет компонента Edge WebView2 (бывает на урезанных сборках
+    Windows 10): предлагаем поставить его."""
+    if winutil.IS_WINDOWS:
+        ask = ("Не удалось открыть окно BypassHub: в Windows нет компонента Microsoft Edge WebView2 (или он "
+               "повреждён).\n\nОткрыть страницу загрузки WebView2? Установите его и запустите BypassHub снова.\n\n"
+               f"Подробности: {exc}")
+        if winutil.message_box(ask, APP_NAME, error=True, yes_no=True):
+            winutil.open_url(WEBVIEW2_URL)
+        return
+    winutil.message_box("Не удалось открыть окно BypassHub. Нужны библиотеки QtWebEngine (PySide6-WebEngine) — "
+                        f"подробности в журнале.\n\n{exc}", APP_NAME, error=True)
 
 
 if __name__ == "__main__":

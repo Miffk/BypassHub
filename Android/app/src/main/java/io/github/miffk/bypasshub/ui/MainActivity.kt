@@ -740,7 +740,7 @@ class MainActivity : Activity() {
                 append(if (sel) "● " else "")
                 append(p.name)
                 setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, length, 0)
-                val kind = " - " + (if (p.kind == "awg") "AmneziaWG" else if (Keys.isHysteria2(p.data)) "Hysteria2" else "VLESS") + if (now) " · сейчас" else ""
+                val kind = " - " + (if (p.kind == "awg") "AmneziaWG" else Keys.kindLabel(p.data)) + if (now) " · сейчас" else ""
                 val start = length
                 append(kind)
                 setSpan(android.text.style.ForegroundColorSpan(Ui.MUTED), start, length, 0)
@@ -771,7 +771,7 @@ class MainActivity : Activity() {
                 if (cur.isNotEmpty()) cur else null, null))
         }
         for (p in profiles) {
-            val sub = if (editable) p.summary else (if (p.kind == "awg") "AmneziaWG" else if (Keys.isHysteria2(p.data)) "Hysteria2" else "VLESS") +
+            val sub = if (editable) p.summary else (if (p.kind == "awg") "AmneziaWG" else Keys.kindLabel(p.data)) +
                 (if (live && g?.selected == AUTO && g.current == p.id) " · ● сейчас" else "")
             parent.addView(serverRow(p.id, p.name, sub, p.id == selected, if (p.kind == "vless") p.id else null,
                 if (editable) p else null))

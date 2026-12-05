@@ -46,7 +46,7 @@ jobs:
           python -m PyInstaller --noconfirm --onefile --windowed --uac-admin
           --name BypassHub --icon assets/icon.ico
           --add-data "assets;assets" --add-data "bypasshub/webui;bypasshub/webui"
-          --collect-data customtkinter --collect-data certifi
+          --collect-data certifi --exclude-module tkinter --exclude-module _tkinter
           --collect-all webview --collect-all clr_loader --hidden-import clr
           --hidden-import pystray._win32
           main.py
@@ -67,7 +67,7 @@ jobs:
             Write-Output "::error::Новое окно (HTML) не запустилось в собранном exe"
             exit 1
           }
-          if ($log -match "Новый интерфейс не запустился") {
+          if ($log -match "Окно не запустилось") {
             Write-Output "::error::Новое окно упало при запуске"
             exit 1
           }
@@ -78,6 +78,43 @@ jobs:
           # zapret, который скачал собранный exe, запускается с аргументами из его стратегий (формат 2.x)
           $data = Join-Path $env:RUNNER_TEMP "bh-data"
           python tools/zapret_smoke.py $data
+
+      - name: Smoke test sing-box config
+        shell: pwsh
+        run: |
+          # настоящий sing-box принимает настройки BypassHub со всеми правилами (sing-box check)
+          python tools/singbox_smoke.py (Join-Path $env:RUNNER_TEMP "bh-sb")
+
+      # Подпись exe сертификатом разработчика — только когда он есть в секретах репозитория:
+      # WINDOWS_CERT_PFX (файл .pfx в base64) и WINDOWS_CERT_PASSWORD. Без них шаг пропускается.
+      - name: Check signing certificate
+        id: cert
+        shell: bash
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: echo "present=$([ -n "$PFX" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+
+      - name: Sign exe
+        if: steps.cert.outputs.present == 'yes'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { Write-Output "::error::signtool не найден"; exit 1 }
+          try {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD `
+              /tr http://timestamp.digicert.com /td SHA256 /d BypassHub dist\BypassHub.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $signtool.FullName verify /pa dist\BypassHub.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -137,17 +174,7 @@ jobs:
 
       - name: Build
         run: >
-          python -m PyInstaller --noconfirm --onefile --windowed
-          --name BypassHub-linux-x86_64
-          --add-data "assets:assets" --add-binary "bypasshub-awg:bin"
-          --add-data "bypasshub/webui:bypasshub/webui"
-          --collect-all webview --collect-submodules qtpy
-          --hidden-import PySide6.QtWebEngineWidgets --hidden-import PySide6.QtWebEngineCore
-          --hidden-import PySide6.QtWebChannel --hidden-import PySide6.QtNetwork
-          --collect-data customtkinter --collect-data certifi
-          --collect-submodules httpx --collect-submodules httpcore --collect-submodules anyio
-          --collect-submodules h2
-          main.py
+          python -m PyInstaller --noconfirm linux.spec
 
       - name: Smoke test
         env:
@@ -161,7 +188,7 @@ jobs:
           log=$(cat "$data/logs/bypasshub.log" 2>/dev/null || true)
           echo "$log"
           kill $pid 2>/dev/null || true
-          if ! echo "$log" | grep -q "Интерфейс: HTML" || echo "$log" | grep -q "Новый интерфейс не запустился"; then
+          if ! echo "$log" | grep -q "Интерфейс: HTML" || echo "$log" | grep -q "Окно не запустилось"; then
             echo "::error::Новое окно (QtWebEngine) не запустилось в собранной программе"
             exit 1
           fi
@@ -193,6 +220,11 @@ jobs:
           data="$RUNNER_TEMP/bh-data"
           sudo modprobe nfnetlink_queue || true
           sudo -E env "PATH=$PATH" python tools/zapret_smoke.py "$data"
+
+      - name: Smoke test sing-box config
+        run: |
+          # настоящий sing-box принимает настройки BypassHub со всеми правилами (sing-box check)
+          python tools/singbox_smoke.py "$RUNNER_TEMP/bh-sb"
 
       - uses: actions/upload-artifact@v4
         with:

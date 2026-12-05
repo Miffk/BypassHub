@@ -1,5 +1,5 @@
 """Окно на HTML: pywebview (в Windows — встроенный движок Edge WebView2), трей, горячие клавиши,
-запуск и обновления — то же, что делает окно Qt (qtui/app.py), но для страницы webui."""
+запуск и обновления."""
 from __future__ import annotations
 
 import threading
@@ -8,6 +8,7 @@ from typing import Any, List
 
 from .. import APP_NAME, winutil
 from ..core import Core
+from ..i18n import tr
 from ..log import log
 from ..paths import resource_path
 from .controller import WebApp
@@ -49,6 +50,18 @@ class _TrayHome:
     def toggle_vpn_from_tray(self):
         if "vpn" not in self.app.busy:
             self.app.toggle("vpn")
+
+    def profiles(self):
+        """[(id, название, включён)] — для подменю «Профиль»."""
+        from .. import profiles
+        active = self.app.core.settings.get("profiles", "active")
+        return [(p["id"], p["name"], p["id"] == active) for p in profiles.items(self.app.core.settings)]
+
+    def apply_profile(self, pid: str):
+        from .pages.profiles import _apply
+        res = _apply(self.app, pid)
+        if res.get("error"):
+            self.app.alert(res["error"], "Профиль", "error")
 
     def open_in_telegram(self):
         from .pages.home import _tg_open
@@ -344,6 +357,14 @@ def run(core: Core, start_minimized: bool = False) -> int:
     return 0
 
 
+def tray_icon(zapret_on: bool, tg_on: bool, vpn_on: bool):
+    """Значок трея Qt со статусной точкой — тот же рисунок, что у трея Windows (Pillow)."""
+    from PIL.ImageQt import ImageQt
+    from PySide6.QtGui import QIcon, QPixmap
+    from ..tray import make_icon
+    return QIcon(QPixmap.fromImage(ImageQt(make_icon(zapret_on, tg_on, vpn_on))))
+
+
 class _QtTray:
     """Трей для Linux (окно на QtWebEngine): QSystemTrayIcon в потоке окна; обновления состояния
     приходят из других потоков — через сигнал."""
@@ -352,7 +373,6 @@ class _QtTray:
         from PySide6.QtCore import QObject, Signal
         from PySide6.QtGui import QAction
         from PySide6.QtWidgets import QMenu, QSystemTrayIcon
-        from ..qtui.app import tray_icon
         if not QSystemTrayIcon.isSystemTrayAvailable():
             raise RuntimeError("трей недоступен")
 
@@ -366,7 +386,7 @@ class _QtTray:
         home = _TrayHome(app)
         bg = lambda fn: (lambda *_: threading.Thread(target=fn, daemon=True).start())  # noqa: E731
         menu = QMenu()
-        menu.addAction("Открыть BypassHub", bg(app.show_window))
+        menu.addAction(tr("Открыть BypassHub"), bg(app.show_window))
         menu.addSeparator()
         self.actions = {}
         for key, text, fn in (("zapret", "Zapret", home.toggle_zapret_from_tray),
@@ -377,11 +397,20 @@ class _QtTray:
             act.triggered.connect(bg(fn))
             menu.addAction(act)
             self.actions[key] = act
-        menu.addAction("Открыть прокси в Telegram", bg(home.open_in_telegram))
+        menu.addAction(tr("Открыть прокси в Telegram"), bg(home.open_in_telegram))
+        prof_menu = menu.addMenu(tr("Профиль"))
+
+        def fill_profiles():
+            prof_menu.clear()
+            for pid, name, on in home.profiles():
+                act = prof_menu.addAction(name, bg(lambda pid=pid: home.apply_profile(pid)))
+                act.setCheckable(True)
+                act.setChecked(on)
+        prof_menu.aboutToShow.connect(fill_profiles)
         menu.addSeparator()
-        menu.addAction("Починить интернет", bg(app.repair))
-        menu.addAction("Проверить обновления", bg(app.run_updates))
-        menu.addAction("Выход", bg(app.quit))
+        menu.addAction(tr("Починить интернет"), bg(app.repair))
+        menu.addAction(tr("Проверить обновления"), bg(app.run_updates))
+        menu.addAction(tr("Выход"), bg(app.quit))
         self.menu = menu
         self.icon.setContextMenu(menu)
         self.icon.activated.connect(lambda reason: bg(app.show_window)() if reason in (
@@ -392,8 +421,8 @@ class _QtTray:
 
     def _apply(self, z: bool, t: bool, v: bool) -> None:
         self.icon.setIcon(self._tray_icon(z, t, v))
-        self.icon.setToolTip(f"{APP_NAME}\nZapret: {'вкл' if z else 'выкл'}\nTG Proxy: {'вкл' if t else 'выкл'}\n"
-                             f"VPN: {'вкл' if v else 'выкл'}")
+        self.icon.setToolTip("\n".join([APP_NAME] + [f"{n}: {tr('вкл') if on else tr('выкл')}" for n, on in (
+            ("Zapret", z), ("TG Proxy", t), ("VPN", v))]))
         for key, on in zip(("zapret", "tg", "vpn"), (z, t, v)):
             self.actions[key].setChecked(on)
 

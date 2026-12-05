@@ -34,7 +34,7 @@ def core(tmp_path, monkeypatch):
     c.vpn_add(REALITY)
     c.state = {"sb": False, "awg": False, "starts": [], "fail": False}
 
-    def sb_start(proxy, name, mode, ru_direct, port, bypass=None, exclude_apps=None, mark=0):
+    def sb_start(proxy, name, mode, ru_direct, port, bypass=None, exclude_apps=None, mark=0, **sites):
         if c.state["fail"]:
             raise RuntimeError("sing-box завершился сразу после запуска")
         c.state["starts"].append({"mode": mode, "mark": mark, "bypass": bypass})
@@ -305,3 +305,47 @@ def test_nft_rules_dns():
     rules = killswitch.nft_rules(Plan(dns=True))
     assert "udp dport 53 accept" in rules and "tcp dport 53 accept" in rules
     assert "dport 53" not in killswitch.nft_rules(Plan())
+
+
+def test_xhttp_servers_run_through_xray(core, monkeypatch):
+    xk = ("vless://11111111-1111-1111-1111-111111111111@203.0.113.9:443?type=xhttp&security=tls&sni=example.com"
+          "&path=%2Fx#XH")
+    core.vpn_add(xk)
+    seen, groups = [], []
+    monkeypatch.setattr(core.xray, "is_installed", lambda: True)
+    monkeypatch.setattr(core.xray, "start", lambda keys: seen.extend(keys) or core.state.update(xray=True))
+    monkeypatch.setattr(core.xray, "stop", lambda: core.state.update(xray=False))
+    monkeypatch.setattr(core.xray, "running", lambda: core.state.get("xray", False))
+    orig = core.singbox.start
+    monkeypatch.setattr(core.singbox, "start", lambda proxy, *a, **kw: groups.append(proxy) or orig(proxy, *a, **kw))
+    core.vpn_enable()
+    assert [k.name for k in seen] == ["XH"] and seen[0].local_port
+    socks = [o for o in groups[-1] if o.get("type") == "socks"]
+    assert len(socks) == 1 and socks[0]["server_port"] == seen[0].local_port
+    assert core._vpn_parts == ("singbox", "xray")
+    core.state["xray"] = False                    # Xray упал — VPN считается переподключающимся
+    assert core.vpn_state().reconnecting
+    core.vpn_disable()
+    assert not core.state["xray"]
+
+
+def test_awg_failover_to_next_server(core, monkeypatch):
+    first, _ = core.vpn_add(CONF.replace("$PRIMARY_DNS, $SECONDARY_DNS", "1.1.1.1"))
+    second, _ = core.vpn_add(CONF.replace("$PRIMARY_DNS, $SECONDARY_DNS", "8.8.8.8"))
+    core.vpn_select(first[0].id)
+    monkeypatch.setattr(awg, "endpoint_ips", lambda conf: ["203.0.113.7"])
+    started = []
+    monkeypatch.setattr(core.awg, "start", lambda conf, lan_access=True, split=False:
+                        started.append(conf.conf) or core.state.update(awg=True) or 1080)
+    core.vpn_enable()
+    monkeypatch.setattr("threading.Thread", lambda target, **kw: type("T", (), {"start": lambda self: target()})())
+    core._awg_handshake(False)                    # сервер не ответил — следующий AmneziaWG
+    assert core.settings.get("vpn", "active") == second[0].id and len(started) == 2
+    assert any("переключился" in e["text"] for e in core.stats.events())
+    core._awg_handshake(False)                    # перепробовали все — по кругу не гоняем
+    assert core.settings.get("vpn", "active") == second[0].id
+    core._awg_handshake(True)
+    assert core._awg_switches == 0
+    core.settings.set("vpn", "awg_failover", False)
+    core._awg_handshake(False)
+    assert core.settings.get("vpn", "active") == second[0].id

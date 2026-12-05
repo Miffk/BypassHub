@@ -51,6 +51,7 @@ window.morph = (() => {
     if (!el) return;
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
+    if (window.I18n) I18n.tree(tpl.content);   // перевод — до сравнения, чтобы не менять текст туда-обратно
     children(el, tpl.content);
   };
 })();

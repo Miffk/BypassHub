@@ -1,4 +1,4 @@
-"""Страница TG WS Proxy (как qtui/tg_page.py): подключение, датацентры, Cloudflare, тонкие настройки."""
+"""Страница TG WS Proxy: подключение, датацентры, Cloudflare, тонкие настройки."""
 from __future__ import annotations
 
 from typing import Any, Dict

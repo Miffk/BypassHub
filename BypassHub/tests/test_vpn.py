@@ -74,10 +74,11 @@ def test_parse_ws_early_data():
 
 
 @pytest.mark.parametrize("uri, words", [
-    ("vmess://abc", "VLESS"),
-    (f"vless://{UUID}@h:443?type=xhttp&security=reality&pbk=x&sni=a", "XHTTP"),
+    ("vmess://abc", "vless://"),
+    (f"vless://{UUID}@h:443?type=xhttp&security=reality&pbk=x&sni=a&extra=nojson", "extra"),
     (f"vless://{UUID}@h:443?security=reality&sni=a", "pbk"),
-    (f"vless://{UUID}@h:443?encryption=mlkem768x25519plus.native", "Шифрование"),
+    ("ss://YWVzLTEyOC1jZmI6cGFzcw@h:8388#old", "устарел"),
+    ("ss://YWVzLTI1Ni1nY206cGFzcw@h:8388/?plugin=kcptun#x", "kcptun"),
     (f"vless://{UUID}@h:99999", "порт"),
 ])
 def test_parse_errors(uri, words):
@@ -86,7 +87,7 @@ def test_parse_errors(uri, words):
 
 
 def test_parse_keys_base64_subscription():
-    body = base64.b64encode(f"{REALITY}\n{WS}\ntrojan://x@y:1#t\n".encode()).decode()
+    body = base64.b64encode(f"{REALITY}\n{WS}\nvmess://xyz\n".encode()).decode()
     keys, problems = vpn.parse_keys(body)
     assert [k.name for k in keys] == ["NL 🇳🇱", "WS"]
     assert any("других типов" in p for p in problems)
@@ -325,7 +326,7 @@ def test_xray_json_subscription():
     ]
     keys, problems = vpn.parse_keys(json.dumps(cfg, ensure_ascii=False))
     assert [k.name for k in keys] == ["🇩🇪 Germany", "🇳🇱 WS"]
-    assert problems == ["пропущено ключей других типов (не VLESS и не Hysteria2) (trojan): 1"]
+    assert problems == ["пропущено ключей других типов (не VLESS, Trojan, Shadowsocks или Hysteria2) (trojan): 1"]
     de, ws = keys
     assert (de.server, de.security, de.public_key, de.sni, de.flow) == \
         ("de.example.com", "reality", PBK, "www.microsoft.com", "xtls-rprx-vision")
@@ -470,9 +471,9 @@ def test_hysteria2_key_and_outbound():
     # порты списком в адресе, короткая схема hy2://
     k2 = vpn.parse_vless("hy2://secret@1.2.3.4:443,5000-6000?insecure=1#x")
     assert (k2.port, k2.server_ports, k2.insecure, k2.label) == (443, "5000-6000", True, "Hysteria2")
-    keys, problems = vpn.parse_keys(f"{REALITY}\n{HY2}\ntrojan://x@h:1#t")
+    keys, problems = vpn.parse_keys(f"{REALITY}\n{HY2}\nvmess://x@h:1#t")
     assert [k.protocol for k in keys] == ["vless", "hysteria2"]
-    assert problems == ["пропущено ключей других типов (не VLESS и не Hysteria2): 1"]
+    assert problems == ["пропущено ключей других типов (не VLESS, Trojan, Shadowsocks или Hysteria2): 1"]
 
 
 def test_xray_json_hysteria():
@@ -754,3 +755,38 @@ def test_list_releases_skips_drafts(monkeypatch):
     monkeypatch.setattr(github, "_open", lambda url, timeout, accept="*/*": Resp(json.dumps(data).encode()))
     rels = github.list_releases("Flowseal/zapret-discord-youtube")
     assert [r.version for r in rels] == ["1.10.4", "1.10.3"] and rels[0].asset("a.zip").url == "u"
+
+
+def test_trojan_and_shadowsocks():
+    t = vpn.parse_vless("trojan://p%40ss@tr.example.com:443?type=ws&path=%2Fws&host=cdn.example.com&sni=cdn.example.com"
+                        "&fp=chrome#Trojan%20WS")
+    assert (t.protocol, t.uuid, t.security, t.transport, t.name) == ("trojan", "p@ss", "tls", "ws", "Trojan WS")
+    ob = vpn.outbound(t, "x")
+    assert ob["type"] == "trojan" and ob["password"] == "p@ss" and ob["tls"]["server_name"] == "cdn.example.com"
+    assert ob["transport"]["type"] == "ws" and "Trojan" in t.summary
+    # SIP002 с base64, с открытым текстом (2022) и старая запись целиком в base64
+    a = vpn.parse_vless("ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpzZWNyZXQ@198.51.100.7:8388/?plugin=obfs-local%3Bobfs%3Dhttp"
+                        "%3Bobfs-host%3Dexample.com#SS")
+    assert (a.method, a.uuid, a.server, a.port) == ("chacha20-ietf-poly1305", "secret", "198.51.100.7", 8388)
+    ob = vpn.outbound(a, "s")
+    assert ob == {"type": "shadowsocks", "tag": "s", "server": "198.51.100.7", "server_port": 8388,
+                  "method": "chacha20-ietf-poly1305", "password": "secret", "plugin": "obfs-local",
+                  "plugin_opts": "obfs=http;obfs-host=example.com"}
+    b = vpn.parse_vless("ss://2022-blake3-aes-128-gcm:a2V5MTIzNDU2Nzg5MDEyMw%3D%3D@ss.example.com:443#2022")
+    assert b.method == "2022-blake3-aes-128-gcm" and b.uuid == "a2V5MTIzNDU2Nzg5MDEyMw=="
+    legacy = base64.b64encode(b"aes-256-gcm:pw@203.0.113.5:8000").decode()
+    c = vpn.parse_vless(f"ss://{legacy}#old")
+    assert (c.method, c.uuid, c.server, c.port, c.name) == ("aes-256-gcm", "pw", "203.0.113.5", 8000, "old")
+
+
+def test_xhttp_goes_through_xray():
+    k = vpn.parse_vless(f"vless://{UUID}@x.example.com:443?type=xhttp&security=reality&pbk={PBK}&sni=www.example.com"
+                        "&path=%2Fxh&mode=packet-up&extra=%7B%22xmux%22%3A%7B%7D%7D#XH")
+    assert k.needs_xray and k.transport == "xhttp" and k.xhttp_mode == "packet-up" and "XHTTP" in k.summary
+    with pytest.raises(RuntimeError):
+        vpn.outbound(k)                                         # Xray ещё не запущен
+    k.local_port = 20811
+    assert vpn.outbound(k, "t") == {"type": "socks", "tag": "t", "server": "127.0.0.1", "server_port": 20811,
+                                    "version": "5"}
+    enc = vpn.parse_vless(f"vless://{UUID}@h:443?encryption=mlkem768x25519plus.native.0rtt.abc&security=none#E")
+    assert enc.needs_xray and not vpn.parse_vless(REALITY).needs_xray

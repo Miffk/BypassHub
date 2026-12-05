@@ -504,10 +504,11 @@ def acquire_single_instance(name: str = "Global\\BypassHub_SingleInstance",
     return True
 
 
-def message_box(text: str, title: str = "BypassHub", error: bool = False) -> None:
+def message_box(text: str, title: str = "BypassHub", error: bool = False, yes_no: bool = False) -> bool:
+    """Окно с сообщением. yes_no — кнопки «Да» и «Нет»: True, если нажали «Да» (в Linux — всегда False)."""
     if IS_WINDOWS:
-        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
-        return
+        flags = (0x10 if error else 0x40) | (0x04 if yes_no else 0)
+        return ctypes.windll.user32.MessageBoxW(None, text, title, flags) == 6  # IDYES
     print(f"[{title}] {text}", file=sys.stderr)
     import shutil
     for tool, args in (("kdialog", ["--title", title, "--error" if error else "--msgbox", text]),
@@ -517,9 +518,10 @@ def message_box(text: str, title: str = "BypassHub", error: bool = False) -> Non
         if exe:
             try:
                 subprocess.run([exe] + args, timeout=600)
-                return
+                return False
             except Exception:
                 continue
+    return False
 
 
 def windows_major_version() -> int:

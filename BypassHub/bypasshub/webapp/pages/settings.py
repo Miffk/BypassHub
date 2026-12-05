@@ -1,13 +1,14 @@
-"""Настройки (как qtui/settings_page.py): оформление, запуск и окно, горячие клавиши, резервная копия."""
+"""Настройки: оформление, запуск и окно, горячие клавиши, резервная копия."""
 from __future__ import annotations
 
 import time
 from pathlib import Path
 
-from ... import APP_NAME, __version__, backup, hotkeys, winutil
+from ... import APP_NAME, __version__, backup, hotkeys, i18n, winutil
 from ... import palette as T
 from .. import flutter, ui
 
+LANGS = {"ru": "Русский", "en": "English"}
 MODES = {"dark": "Тёмная", "light": "Светлая", "system": "Как в Windows" if winutil.IS_WINDOWS else "Как в системе"}
 APP_SWITCHES = (("start_minimized", "Запускать свёрнутым в трей"),
                 ("restore_state", "Включать то, что было включено (zapret, прокси)"),
@@ -35,6 +36,7 @@ def build(app):
                          {"id": "theme.delete", "icon": "trash", "arg": i, "tip": "Удалить"}]}
             for i, t in enumerate(saved)]
     blocks = [ui.section("Оформление", [
+        lang_choice(s),
         ui.segmented("theme.mode", list(MODES.values()), MODES.get(a.get("mode", "dark"), MODES["dark"]), "Тема"),
         {"type": "swatches", "id": "theme.preset", "options": presets},
         ui.text("Мои темы", "muted"),
@@ -57,8 +59,8 @@ def build(app):
                        "Через Планировщик заданий Windows — с правами администратора и без запроса UAC.",
                   disabled="autostart" in app.busy),
         *[ui.toggle(f"app.{k}", text, s.get("app", k)) for k, text in APP_SWITCHES],
-        ui.toggle("ui.web", "Новый интерфейс (это окно)", s.get("app", "ui") != "qt",
-                  help="Выключите, чтобы вернуться к прежнему окну. Изменение — после перезапуска BypassHub."),
+        ui.buttons(ui.button("wizard", "Мастер первого запуска", icon="bolt",
+                             tip="Заново: что нужно — обход, Telegram, VPN, — и BypassHub сам всё включит")),
     ]))
 
     h = s.data["hotkeys"]
@@ -110,17 +112,23 @@ def build(app):
 # ------------------------------------------------------------------ режим разработчика
 
 def _dev_section(app):
-    from ... import lockdown
-    on = app.core.lockdown_enabled()
-    cmd = lockdown.unlock_command()
     return ui.section("Режим разработчика", [
-        ui.toggle("lockdown", "Сверхстрогий режим: без BypassHub — без интернета", on,
-                  help=lockdown.INTRO + "<br><br>" + lockdown.DETAILS.format(cmd=cmd),
-                  hint="Работает: без BypassHub интернет закрыт, и после перезагрузки тоже" if on else "",
-                  disabled="lockdown" in app.busy or not lockdown.supported(),
-                  confirm_on=LOCKDOWN_CONFIRM.format(cmd=cmd)),
+        ui.text("Экспериментальных функций сейчас нет: сверхстрогий режим переехал на страницу VPN.", "muted"),
         ui.buttons(ui.button("dev.off", "Выключить режим разработчика")),
     ], help="Экспериментальные функции. Режим открывается 10 нажатиями на «Настройки» в меню.")
+
+
+def lockdown_toggle(app):
+    """Переключатель сверхстрогого режима (страница VPN, раздел «Режим»)."""
+    from ... import lockdown
+    if not lockdown.supported():
+        return None
+    on = app.core.lockdown_enabled()
+    cmd = lockdown.unlock_command()
+    return ui.toggle("lockdown", "Сверхстрогий режим: без BypassHub — без интернета", on,
+                     help=lockdown.INTRO + "<br><br>" + lockdown.DETAILS.format(cmd=cmd),
+                     hint="Работает: без BypassHub интернет закрыт, и после перезагрузки тоже" if on else "",
+                     disabled="lockdown" in app.busy, confirm_on=LOCKDOWN_CONFIRM.format(cmd=cmd))
 
 
 LOCKDOWN_CONFIRM = ("Сверхстрогий режим: интернет будет закрыт и тогда, когда BypassHub закрыт, и сразу после "
@@ -137,8 +145,6 @@ def _dev_unlock(app, _):
 
 
 def _dev_off(app, _):
-    if app.core.lockdown_enabled():
-        return ui.error("Сначала выключите сверхстрогий режим.")
     app.core.settings.set("app", "dev_mode", False)
     return ui.done("Режим разработчика выключен")
 
@@ -268,13 +274,14 @@ def _autostart(app, on):
     app.run("autostart", work, None, "", "Автозапуск")
 
 
+def _wizard(app, _):
+    from .wizard import WizardSheet
+    app.sheet = WizardSheet(app)
+    return {"go": "home"}
+
+
 def _app_switch(key):
     return lambda app, on: app.core.settings.set("app", key, bool(on))
-
-
-def _ui_web(app, on):
-    app.core.settings.set("app", "ui", "web" if on else "qt")
-    return ui.info("Прежнее окно откроется после перезапуска BypassHub." if not on else "Готово.")
 
 
 # ------------------------------------------------------------------ горячие клавиши
@@ -350,16 +357,29 @@ def _import(app, _):
     return {}
 
 
+def lang_choice(settings):
+    return ui.segmented("app.lang", list(LANGS.values()), LANGS.get(settings.get("app", "lang") or "ru", LANGS["ru"]),
+                        "Язык / Language")
+
+
+def _lang(app, label):
+    code = next((k for k, v in LANGS.items() if v == label), "ru")
+    app.core.settings.set("app", "lang", code)
+    i18n.set_lang(code)
+    return {"lang": code, "toast": "Language: English (tray menu — after restart)" if code == "en"
+            else "Язык: русский (меню в трее — после перезапуска)"}
+
+
 ACTIONS = {
     "theme.mode": _mode, "theme.preset": _preset, "theme.saved": _saved, "theme.save": _theme_save,
     "theme.delete": _theme_delete, "theme.rename": _theme_rename, "theme.rename.do": _theme_rename_do,
     "theme.flutter": lambda app, label: app.core.settings.set("appearance", "flutter",
                                                              flutter.label_to_value(str(label))),
     "theme.color": _color, "theme.color.add": _color_add, "theme.color.remove": _color_remove, "theme.tint": _tint,
-    "autostart": _autostart, "ui.web": _ui_web, "hotkeys.enabled": _hk_enabled, "hotkey.set": _hk_set,
+    "autostart": _autostart, "hotkeys.enabled": _hk_enabled, "hotkey.set": _hk_set,
     "hotkey.clear": _hk_clear, "hotkeys.defaults": _hk_defaults,
     "data.open": lambda app, v: winutil.open_path(app.core.paths.root), "data.export": _export,
     "data.import": _import, "url": lambda app, url: app.open_url(str(url)),
-    "dev.unlock": _dev_unlock, "dev.off": _dev_off, "lockdown": _lockdown,
+    "wizard": _wizard, "dev.unlock": _dev_unlock, "dev.off": _dev_off, "lockdown": _lockdown,
     **{f"app.{k}": _app_switch(k) for k, _ in APP_SWITCHES},
 }

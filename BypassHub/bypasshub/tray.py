@@ -2,16 +2,15 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING, Optional
+from typing import Any, Optional
 
 from PIL import Image, ImageDraw
 
 from . import APP_NAME
+from .i18n import tr
 from .log import log
 from .paths import resource_path
 
-if TYPE_CHECKING:
-    from .gui.app import App
 
 
 def _base_icon() -> Image.Image:
@@ -39,7 +38,7 @@ def make_icon(zapret_on: bool, tg_on: bool, vpn_on: bool = False) -> Image.Image
 
 
 class Tray:
-    def __init__(self, app: "App"):
+    def __init__(self, app: Any):
         import pystray  # импорт здесь: без графической среды pystray падает при импорте
         self._pystray = pystray
         self.app = app
@@ -51,7 +50,7 @@ class Tray:
         ps = self._pystray
         app = self.app
         return ps.Menu(
-            ps.MenuItem("Открыть BypassHub", lambda: app.call_ui(app.show_window), default=True),
+            ps.MenuItem(tr("Открыть BypassHub"), lambda: app.call_ui(app.show_window), default=True),
             ps.Menu.SEPARATOR,
             ps.MenuItem("Zapret", lambda: app.call_ui(lambda: app.pages["home"][1].toggle_zapret_from_tray()),
                         checked=lambda _: self._state[0]),
@@ -59,14 +58,26 @@ class Tray:
                         checked=lambda _: self._state[1]),
             ps.MenuItem("VPN", lambda: app.call_ui(lambda: app.pages["home"][1].toggle_vpn_from_tray()),
                         checked=lambda _: self._state[2]),
-            ps.MenuItem("Открыть прокси в Telegram",
+            ps.MenuItem(tr("Открыть прокси в Telegram"),
                         lambda: app.call_ui(lambda: app.pages["home"][1].open_in_telegram())),
+            ps.MenuItem(tr("Профиль"), ps.Menu(self._profile_items),
+                        visible=hasattr(app.pages["home"][1], "profiles")),
             ps.Menu.SEPARATOR,
-            ps.MenuItem("Починить интернет", lambda: app.call_ui(lambda: app.repair_network()),
+            ps.MenuItem(tr("Починить интернет"), lambda: app.call_ui(lambda: app.repair_network()),
                         visible=hasattr(app, "repair_network")),
-            ps.MenuItem("Проверить обновления", lambda: app.call_ui(lambda: app.run_updates())),
-            ps.MenuItem("Выход", lambda: app.call_ui(app.quit_app)),
+            ps.MenuItem(tr("Проверить обновления"), lambda: app.call_ui(lambda: app.run_updates())),
+            ps.MenuItem(tr("Выход"), lambda: app.call_ui(app.quit_app)),
         )
+
+    def _profile_items(self):
+        """Подменю «Профиль» собирается каждый раз, когда его открывают."""
+        ps, home = self._pystray, self.app.pages["home"][1]
+        try:
+            items = home.profiles()
+        except Exception:
+            return []
+        return [ps.MenuItem(name, (lambda pid: lambda: self.app.call_ui(lambda: home.apply_profile(pid)))(pid),
+                            checked=(lambda on: lambda _: on)(on), radio=True) for pid, name, on in items]
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self.icon.run, daemon=True, name="tray")
@@ -85,8 +96,7 @@ class Tray:
         self._state = state
         try:
             self.icon.icon = make_icon(*state)
-            parts = [f"Zapret: {'вкл' if state[0] else 'выкл'}", f"TG Proxy: {'вкл' if state[1] else 'выкл'}",
-                     f"VPN: {'вкл' if state[2] else 'выкл'}"]
+            parts = [f"{n}: {tr('вкл') if on else tr('выкл')}" for n, on in zip(("Zapret", "TG Proxy", "VPN"), state)]
             self.icon.title = f"{APP_NAME}\n" + "\n".join(parts)
             self.icon.update_menu()
         except Exception as exc:
