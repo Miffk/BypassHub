@@ -172,8 +172,12 @@ window.Home = (() => {
     el.hidden = !p;
     if (!p) return;
     el.classList.toggle("warn", p.level === "warn");
-    morph(el, `<div class="squircle">${icon(p.level === "warn" ? "lock" : "stethoscope")}</div>
-      <div class="pr-body"><div class="pr-title">${esc(p.title)}</div><div class="pr-detail">${esc(p.detail)}</div></div>
+    el.classList.toggle("info", p.level === "info");
+    const ic = p.kind === "autopick" || p.kind === "zapret_strategy" ? "shield" : p.level === "warn" ? "lock" : "stethoscope";
+    morph(el, `<div class="squircle">${icon(ic)}</div>
+      <div class="pr-body"><div class="pr-title">${esc(p.title)}</div><div class="pr-detail">${esc(p.detail)}</div>
+        ${p.progress != null ? `<div class="progress"><span style="width:${Math.round(p.progress * 100)}%"></span></div>` : ""}</div>
+      ${p.dismiss ? `<button class="btn" data-act="problem.dismiss">Не сейчас</button>` : ""}
       ${p.fix ? `<button class="btn primary" data-act="${esc(p.fix)}" ${p.busy ? "disabled" : ""}>${p.busy ? "Чиню…" : esc(p.fix_label)}</button>` : ""}`);
   }
 

@@ -44,6 +44,9 @@ class WebApp:
         self.avail: Dict[str, netcheck.ServiceState] = {}
         self.ip: Optional[netcheck.PublicIp] = None
         self.problem: Optional[Dict[str, Any]] = None   # диагноз «что сломалось» для главной
+        self.suggest: Optional[Dict[str, Any]] = None   # предложение: подобрать стратегию zapret
+        self.autopick: Optional[Dict[str, Any]] = None  # идёт автоподбор: {i, total, name, cancel}
+        self._dismissed: set = set()                    # (сеть, стратегия), для которых предложение скрыли
         self.ip_at = ""
         self.pings: Dict[str, Optional[float]] = {}
         self.pings_real = False
@@ -209,6 +212,7 @@ class WebApp:
         def done(res):
             states, ip, probes = res
             self._set_problem(probes)
+            self._suggest_autopick(states)
             for st in states:  # почему сервис недоступен — в журнал (только когда это меняется)
                 prev = self.avail.get(st.name)
                 if not st.ok and st.detail and (prev is None or prev.ok or prev.detail != st.detail):
@@ -238,6 +242,74 @@ class WebApp:
         if problem is None and self.problem is not None:
             log.info("Диагностика: интернет снова работает")
         self.problem = problem
+
+    def _suggest_autopick(self, states) -> None:
+        """Discord или YouTube не открываются, хотя zapret работает (и VPN выключен) — предложить подобрать
+        стратегию. Не предлагаем, если интернета нет вообще, идёт подбор или предложение уже скрыли."""
+        core, zs = self.core, self.zs
+        bad = [st.name for st in states if st.name in ("Discord", "YouTube") and not st.ok and not st.partial]
+        key = (core.network, core.strategy)
+        if (not bad or self.problem or self.autopick or self.vs.running or core.zapret_testing
+                or not core.settings.get("zapret", "enabled") or not (zs.running or zs.service_installed)
+                or key in self._dismissed):
+            self.suggest = None
+            return
+        self.suggest = {"kind": "zapret_strategy", "level": "warn",
+                        "title": f"{' и '.join(bad)} не открыва{'ю' if len(bad) > 1 else 'е'}тся с текущей стратегией zapret",
+                        "detail": f"Стратегия {core.strategy.removesuffix('.bat')} больше не помогает — провайдер мог "
+                                  "поменять блокировку. BypassHub проверит все стратегии и включит лучшую: 2–3 минуты, "
+                                  "обход на это время будет прерываться.",
+                        "fix": "zapret.autopick", "fix_label": "Подобрать", "dismiss": True}
+
+    def dismiss_suggestion(self) -> None:
+        self._dismissed.add((self.core.network, self.core.strategy))
+        self.suggest = None
+
+    def start_autopick(self) -> None:
+        if self.autopick is not None:
+            return
+        cancel = threading.Event()
+        self.autopick = {"i": 0, "total": 0, "name": "", "cancel": cancel}
+        self.suggest = None
+
+        def progress(i, total, name):
+            if self.autopick is not None:
+                self.autopick.update(i=i, total=total, name=name)
+
+        def done(best):
+            self.autopick = None
+            self._schedule_check(3.0)
+            if best:
+                return f"Zapret: включена стратегия {best.removesuffix('.bat')} — запомнена для этой сети"
+            self.alert("Ни одна стратегия не помогла. Попробуйте включить Game Filter или IPSet на странице Zapret "
+                       "— или включите VPN.", "Подбор стратегии")
+            return None
+
+        def work():
+            try:
+                return self.core.zapret_autopick(progress, cancel)
+            finally:
+                self.autopick = None
+        self.run("autopick", work, done, "Подбор стратегии…", "Подбор стратегии")
+
+    def stop_autopick(self) -> None:
+        if self.autopick is not None:
+            self.autopick["cancel"].set()
+
+    def home_banner(self) -> Optional[Dict[str, Any]]:
+        """Что показать вверху главной: подбор идёт → его ход; иначе диагноз; иначе предложение."""
+        ap = self.autopick
+        if ap is not None:
+            stopping = ap["cancel"].is_set()
+            step = f"Проверяю {ap['i'] + 1} из {ap['total']}: {ap['name']}" if ap["total"] and ap["name"] else "Готовлюсь…"
+            return {"kind": "autopick", "level": "info", "title": "Подбираю стратегию zapret",
+                    "detail": ("Останавливаю после текущей стратегии…" if stopping else step)
+                    + " — обход на это время прерывается.",
+                    "fix": "" if stopping else "zapret.autopick.stop", "fix_label": "Остановить",
+                    "progress": (ap["i"] / ap["total"]) if ap["total"] else 0.0}
+        if self.problem:
+            return dict(self.problem, busy="repair" in self.busy)
+        return self.suggest
 
     def repair(self) -> None:
         def done(steps):

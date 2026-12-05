@@ -60,6 +60,7 @@ class StrategySheet(Sheet):
         self.finished = False
         self.actions = {"sheet.stop": self._stop, "sheet.apply": self._apply}
         app.busy["zapret"] = "Идёт подбор стратегии…"
+        core.zapret_testing = True  # слежение за службами zapret пока не трогает
         threading.Thread(target=self._work, daemon=True, name="strategy-test").start()
 
     def items(self):
@@ -131,7 +132,11 @@ class StrategySheet(Sheet):
         core = self.app.core
         core.settings.set("zapret", "strategy", self.best.name)
         core.settings.set("zapret", "mode", "service" if self._prev[3] else core.zapret_mode)
-        self._finish(core.zapret_enable)
+
+        def enable():
+            core.zapret_enable()
+            core.remember_network_strategy()
+        self._finish(enable)
         self.app.sheet = None
         return ui.done(f"Стратегия {self.best.name} применена")
 
@@ -153,6 +158,7 @@ class StrategySheet(Sheet):
 
     def _finish(self, fn):
         self.finished = True
+        self.app.core.zapret_testing = False
         self.app.busy.pop("zapret", None)
         self.app.run("zapret", fn, lambda _: self.app.check_services(), "Применение…", "Zapret")
 

@@ -158,7 +158,7 @@ def state(app) -> Dict[str, Any]:
                       "lockdown": app.core.lockdown_enabled()},
             "servers": servers(app), "ip": ip_state(app), "speed": speed_state(app), "avail": avail(app), "updates": updates_state(app),
             "checking": "check" in app.busy, "pinging": "ping" in app.busy,
-            "problem": dict(app.problem, busy="repair" in app.busy) if app.problem else None}
+            "problem": app.home_banner()}
 
 
 # ------------------------------------------------------------------ действия
@@ -190,6 +190,9 @@ ACTIONS = {
     "tg.power": lambda app, v: app.toggle("tg", bool(v)),
     "check": lambda app, v: app.check_services(),
     "repair": lambda app, v: app.repair(),
+    "zapret.autopick": lambda app, v: app.start_autopick(),
+    "zapret.autopick.stop": lambda app, v: app.stop_autopick(),
+    "problem.dismiss": lambda app, v: app.dismiss_suggestion(),
     "ping": lambda app, v: app.ping_servers(),
     "server": lambda app, v: app.select_server(str(v)),
     "ru_direct": _quick("ru_direct"),
