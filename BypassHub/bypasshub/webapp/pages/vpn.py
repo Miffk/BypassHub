@@ -84,11 +84,11 @@ def build(app):
             "самый быстрый сервер VLESS или Hysteria2."))
 
     blocks.append(ui.section("Добавить сервер", [
-        ui.textarea("key", "", "vless://…  hysteria2://…  vpn://…  или ссылка на подписку https://…", rows=2),
+        ui.textarea("key", "", "vless://…  trojan://…  ss://…  hysteria2://…  vpn://…  или ссылка на подписку https://…", rows=2),
         ui.buttons(ui.button("add", "Добавить", primary=True, collect=True, disabled="add" in app.busy),
                    ui.button("add.clipboard", "Вставить из буфера"), ui.button("add.files", "Файлы .conf…",
                                                                                icon="folder")),
-    ], help="Ключ vless://… или hysteria2://…, ключ AmneziaVPN vpn://… (AmneziaVPN → «Поделиться»), конфиг "
+    ], help="Ключ vless://…, trojan://…, ss://… (Shadowsocks) или hysteria2://…, ключ AmneziaVPN vpn://… (AmneziaVPN → «Поделиться»), конфиг "
             "AmneziaWG (.conf) или ссылка на подписку https://… от VPN-сервиса. Можно несколько ключей сразу — по "
             "одному на строку.<br><br>Ключ — это пароль от вашего сервера: не публикуйте его и не отправляйте "
             "посторонним."))
@@ -104,6 +104,12 @@ def build(app):
                        ".ru, .рф, .su со всеми поддоменами, российские IP-адреса и российские сервисы на «нерусских» "
                        "доменах (VK, Яндекс, банки и др.) по базам roscomvpn. YouTube, Telegram, GitHub и Google Play "
                        "всегда идут через VPN."),
+        ui.toggle("awg_failover", "AmneziaWG: сервер не отвечает — переключиться на другой",
+                  s.get("vpn", "awg_failover"),
+                  help="Если выбранный сервер AmneziaWG не ответил на подключение или туннель не поднимается, "
+                       "BypassHub сам переключится на следующий сервер AmneziaWG из списка (и так по кругу, пока "
+                       "не найдёт рабочий).")
+        if sum(1 for p in core.vpn_profiles() if p.kind == "awg") > 1 else None,
         ui.toggle("killswitch", "Kill switch: без VPN — без интернета", s.get("vpn", "killswitch"),
                   help=KILLSWITCH_INTRO + "<br><br>" + KILLSWITCH_DETAILS),
         ui.toggle("strict", "Строгий режим: без интернета, даже когда VPN выключен",
@@ -131,7 +137,11 @@ def build(app):
 
     sb, aw = core.singbox, core.awg
     blocks.append(ui.section("Движки и журнал", [
-        ui.text("sing-box (VLESS, Hysteria2): " + (sb.local_version() if sb.is_installed() else "скачается при включении")),
+        ui.text("Xray (ключи XHTTP): " + (core.xray.local_version() if core.xray.is_installed()
+                                          else "скачается сам при подключении к такому серверу"))
+        if core.xray.is_installed() or any(p.kind == "vless" and "xhttp" in p.data.lower() for p in core.vpn_profiles())
+        else None,
+        ui.text("sing-box (VLESS, Trojan, Shadowsocks, Hysteria2): " + (sb.local_version() if sb.is_installed() else "скачается при включении")),
         ui.text("AmneziaWG: " + (aw.local_version() if aw.is_installed() else "скачается при включении")),
         ui.text("Базы roscomvpn: " + (_rules_age(sb) or "скачаются при включении")),
         ui.buttons(ui.button("log", "Лог VPN"), ui.button("restart", "Перезапустить VPN")),
@@ -326,4 +336,5 @@ ACTIONS = {
     "mode": _mode, "port.apply": _port, "strict": _strict, "exclude": _exclude_check, "exclude.add": _exclude_add,
     "exclude.remove": _exclude_remove, "exclude.pick": _exclude_pick, "log": _log,
     "restart": lambda app, v: app.toggle("vpn", True),
+    "awg_failover": lambda app, v: app.core.settings.set("vpn", "awg_failover", bool(v)) or {},
 }

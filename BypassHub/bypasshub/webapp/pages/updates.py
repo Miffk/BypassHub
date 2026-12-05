@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import time
 
-from ... import __version__, awg, selfupdate, tgproxy, vpn, winutil, zapret
+from ... import __version__, awg, selfupdate, tgproxy, vpn, winutil, xray, zapret
 from .. import ui
 
 INTERVALS = {0: "Только при запуске", 1: "Каждый час", 3: "Каждые 3 часа", 6: "Каждые 6 часов",
              12: "Каждые 12 часов", 24: "Раз в сутки"}
-REPOS = {"zapret": zapret.REPO, "tg": tgproxy.REPO, "singbox": vpn.REPO, "awg": awg.REPO, "self": selfupdate.REPO}
-TITLES = {"zapret": "Zapret", "tg": "TG WS Proxy", "singbox": "VPN: sing-box (VLESS)", "awg": "VPN: AmneziaWG",
-          "self": "BypassHub"}
-ICONS = {"zapret": "shield", "tg": "send", "singbox": "vpn", "awg": "lock", "self": "bolt"}
-LAZY = {"singbox", "awg"}  # движки VPN скачиваются только при первом включении VPN
+REPOS = {"zapret": zapret.REPO, "tg": tgproxy.REPO, "singbox": vpn.REPO, "awg": awg.REPO, "xray": xray.REPO,
+         "self": selfupdate.REPO}
+TITLES = {"zapret": "Zapret", "tg": "TG WS Proxy", "singbox": "VPN: sing-box (VLESS, Trojan, Shadowsocks…)",
+          "awg": "VPN: AmneziaWG", "xray": "VPN: Xray (ключи XHTTP)", "self": "BypassHub"}
+ICONS = {"zapret": "shield", "tg": "send", "singbox": "vpn", "awg": "lock", "xray": "vpn", "self": "bolt"}
+LAZY = {"singbox", "awg", "xray"}  # движки VPN скачиваются только при первом включении VPN
 
 
 def _assets():
@@ -30,7 +31,8 @@ def build(app):
     installed = {"zapret": core.zapret.local_version() if core.zapret.is_installed() else "",
                  "tg": core.tg.local_version() if core.tg.is_installed() else "",
                  "singbox": core.singbox.local_version() if core.singbox.is_installed() else "",
-                 "awg": core.awg.local_version() if core.awg.is_installed() else "", "self": __version__}
+                 "awg": core.awg.local_version() if core.awg.is_installed() else "",
+                 "xray": core.xray.local_version() if core.xray.is_installed() else "", "self": __version__}
     busy = "updates" in app.busy
     rows = []
     for key, title in TITLES.items():
@@ -40,6 +42,8 @@ def build(app):
                else f"установлена: {installed[key] or 'не установлен'} · последняя: {latest}")
         if key in app.progress:
             state, color = "Загрузка: " + app.progress[key], "accent"
+        elif info is None and key == "xray" and not installed[key]:
+            state, color = "Скачается сам, если подключиться к серверу с ключом XHTTP", "muted"
         elif info is None and key in LAZY and not installed[key]:
             state, color = "Скачается при первом включении VPN", "muted"
         elif info is None:
@@ -103,7 +107,7 @@ def _install(app, key):
         info = next((i for i in app.infos if i.component == key), None)
         if info is None or info.release is None:
             info = {"zapret": core.check_zapret, "tg": core.check_tg, "singbox": core.check_singbox,
-                    "awg": core.check_awg, "self": core.check_self}[key]()
+                    "awg": core.check_awg, "xray": core.check_xray, "self": core.check_self}[key]()
         core.install(info, progress)
         return info
 

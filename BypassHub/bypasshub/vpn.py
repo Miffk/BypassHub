@@ -1,6 +1,7 @@
 """Свой VPN по ключу VLESS. Движок — sing-box (SagerNet).
 
-Пользователь вставляет ключ vless://… или ссылку на подписку своего VPN-сервиса.
+Пользователь вставляет ключ vless://… (а также trojan://…, ss://…, hysteria2://…) или ссылку на подписку
+своего VPN-сервиса.
 BypassHub скачивает официальный sing-box из релизов, сам собирает для него
 config.json и запускает в одном из режимов:
 
@@ -74,7 +75,12 @@ RU_SUFFIXES = ["ru", "su", "xn--p1ai"]  # .ru, .su, .рф
 
 UTLS_FINGERPRINTS = {"chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random",
                      "randomized"}
-_TRANSPORTS = {"tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade"}
+_TRANSPORTS = {"tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade", "xhttp", "splithttp"}
+# Shadowsocks: шифры, которые понимает sing-box (устаревшие потоковые — нет)
+SS_METHODS = {"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+              "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+              "none"}
+SS_PLUGINS = {"obfs-local": "obfs-local", "simple-obfs": "obfs-local", "v2ray-plugin": "v2ray-plugin"}
 
 
 # ====================================================================== ключи VLESS
@@ -105,20 +111,38 @@ class VlessKey:
     hop_interval: int = 0          # с
     up_mbps: int = 0
     down_mbps: int = 0
+    # Shadowsocks: пароль — в uuid
+    method: str = ""
+    plugin: str = ""
+    plugin_opts: str = ""
+    # то, чего нет в sing-box, — через Xray (см. xray.py): транспорт XHTTP и шифрование VLESS
+    encryption: str = "none"
+    xhttp_mode: str = ""
+    extra: str = ""                # xhttp «extra» — JSON как есть
+    spider_x: str = ""
+    local_port: int = 0            # порт SOCKS Xray для этого сервера (задаётся при подключении)
+
+    @property
+    def needs_xray(self) -> bool:
+        return self.protocol in ("vless", "trojan") and (
+            self.transport == "xhttp" or self.encryption not in ("", "none"))
 
     @property
     def label(self) -> str:
-        return "Hysteria2" if self.protocol == "hysteria2" else "VLESS"
+        return {"hysteria2": "Hysteria2", "trojan": "Trojan", "shadowsocks": "Shadowsocks"}.get(self.protocol, "VLESS")
 
     @property
     def summary(self) -> str:
         """Коротко для списка: «nl.example.com:443 · Reality · TCP»."""
         if self.protocol == "hysteria2":
             return f"{self.server}:{self.port} · Hysteria2" + (" · salamander" if self.obfs_password else "")
+        if self.protocol == "shadowsocks":
+            return f"{self.server}:{self.port} · Shadowsocks · {self.method}" + (f" · {self.plugin}" if self.plugin else "")
         sec = {"reality": "Reality", "tls": "TLS", "none": "без шифрования TLS"}.get(self.security, self.security)
         tr = {"tcp": "TCP", "ws": "WebSocket", "grpc": "gRPC", "http": "HTTP/2",
-              "httpupgrade": "HTTPUpgrade"}.get(self.transport, self.transport)
-        return f"{self.server}:{self.port} · {sec} · {tr}"
+              "httpupgrade": "HTTPUpgrade", "xhttp": "XHTTP"}.get(self.transport, self.transport)
+        head = "Trojan · " if self.protocol == "trojan" else ""
+        return f"{self.server}:{self.port} · {head}{sec} · {tr}"
 
 
 def _is_ip(text: str) -> bool:
@@ -130,7 +154,7 @@ def _is_ip(text: str) -> bool:
 
 
 HYSTERIA2_SCHEMES = ("hysteria2://", "hy2://")
-KEY_SCHEMES = ("vless://",) + HYSTERIA2_SCHEMES
+KEY_SCHEMES = ("vless://", "trojan://", "ss://") + HYSTERIA2_SCHEMES
 
 
 def _int(text: str) -> int:
@@ -179,64 +203,126 @@ def parse_hysteria2(uri: str) -> VlessKey:
                     up_mbps=_int(q.get("upmbps", "")), down_mbps=_int(q.get("downmbps", "")))
 
 
-def parse_vless(uri: str) -> VlessKey:
-    """Разбор ключа сервера для sing-box: vless://uuid@host:port?параметры#имя (формат Xray / v2rayN)
-    или hysteria2://… (см. parse_hysteria2)."""
-    uri = uri.strip()
-    if uri.lower().startswith(HYSTERIA2_SCHEMES):
-        return parse_hysteria2(uri)
-    if not uri.lower().startswith("vless://"):
-        raise ValueError("Это не ключ VLESS — он должен начинаться с vless://")
+def _stream(q: Dict[str, str], default_security: str = "none") -> Dict[str, Any]:
+    """Транспорт и защита из параметров ссылки (общие для VLESS и Trojan, формат Xray / v2rayN)."""
+    transport = (q.get("type") or "tcp").lower()
+    if transport not in _TRANSPORTS:
+        raise ValueError(f"Транспорт «{transport}» не поддерживается")
+    transport = {"raw": "tcp", "h2": "http", "splithttp": "xhttp"}.get(transport, transport)
+    if transport == "tcp" and q.get("headerType", "none").lower() not in ("", "none"):
+        raise ValueError("Маскировка TCP под HTTP (headerType=http) не поддерживается движком sing-box")
+    security = (q.get("security") or default_security).lower()
+    if security not in ("none", "tls", "reality"):
+        raise ValueError(f"Тип защиты «{security}» не поддерживается")
+    out = dict(security=security, transport=transport,
+               sni=q.get("sni") or q.get("peer") or "", fingerprint=q.get("fp", "").lower(),
+               public_key=q.get("pbk", ""), short_id=q.get("sid", ""), spider_x=q.get("spx", ""),
+               alpn=[a.strip() for a in q.get("alpn", "").split(",") if a.strip()],
+               insecure=q.get("allowInsecure", q.get("insecure", "")).lower() in ("1", "true"),
+               path=q.get("path", ""), host=q.get("host", ""), service_name=q.get("serviceName", ""),
+               xhttp_mode=q.get("mode", "") if transport == "xhttp" else "",
+               extra=q.get("extra", "") if transport == "xhttp" else "")
+    if out["extra"]:
+        try:
+            if not isinstance(json.loads(out["extra"]), dict):
+                raise ValueError
+        except ValueError:
+            raise ValueError("В ключе XHTTP испорчен параметр extra") from None
+    if security == "reality":
+        if not out["public_key"]:
+            raise ValueError("В ключе Reality нет открытого ключа сервера (pbk)")
+        if not out["sni"]:
+            raise ValueError("В ключе Reality нет имени сайта для маскировки (sni)")
+    return out
+
+
+def _split_uri(uri: str, what: str) -> Tuple[Any, str, str, int, Dict[str, str]]:
     try:
         parts = urlsplit(uri)
         port = parts.port
     except ValueError:
         raise ValueError("В ключе неверный порт сервера") from None
-    uuid = unquote(parts.username or "").strip()
+    secret = unquote(parts.username or "").strip()
     server = (parts.hostname or "").strip()
-    if not uuid or not server or not port:
-        raise ValueError("В ключе нет адреса сервера, порта или идентификатора (UUID)")
+    if not secret or not server or not port:
+        raise ValueError(f"В ключе нет адреса сервера, порта или {what}")
     q = {k: v.strip() for k, v in parse_qsl(parts.query, keep_blank_values=True)}
+    return parts, secret, server, port, q
 
-    encryption = q.get("encryption", "none").lower()
-    if encryption not in ("", "none"):
-        raise ValueError(f"Шифрование VLESS «{encryption}» пока не поддерживается движком sing-box")
 
-    transport = (q.get("type") or "tcp").lower()
-    if transport in ("xhttp", "splithttp"):
-        raise ValueError("Ключи с транспортом XHTTP пока не поддерживаются движком sing-box. "
-                         "Попросите у своего VPN-сервиса ключ с TCP (Reality), WebSocket или gRPC.")
-    if transport not in _TRANSPORTS:
-        raise ValueError(f"Транспорт «{transport}» не поддерживается")
-    transport = {"raw": "tcp", "h2": "http"}.get(transport, transport)
-    if transport == "tcp" and q.get("headerType", "none").lower() not in ("", "none"):
-        raise ValueError("Маскировка TCP под HTTP (headerType=http) не поддерживается движком sing-box")
+def parse_trojan(uri: str) -> VlessKey:
+    """trojan://пароль@host:port?security=tls&sni=…&type=ws&path=…#имя"""
+    parts, password, server, port, q = _split_uri(uri, "пароля")
+    return VlessKey(uri=uri, name=unquote(parts.fragment).strip() or f"{server}:{port}", server=server, port=port,
+                    uuid=password, protocol="trojan", **_stream(q, "tls"))
 
-    security = (q.get("security") or "none").lower()
-    if security not in ("none", "tls", "reality"):
-        raise ValueError(f"Тип защиты «{security}» не поддерживается")
 
+def _b64(text: str) -> Optional[str]:
+    try:
+        pad = "=" * (-len(text) % 4)
+        return base64.urlsafe_b64decode(text.replace("+", "-").replace("/", "_") + pad).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def parse_ss(uri: str) -> VlessKey:
+    """Shadowsocks: ss://base64(шифр:пароль)@host:port/?plugin=…#имя (SIP002), ss://шифр:пароль@… или
+    старый ss://base64(шифр:пароль@host:port)#имя."""
+    body, _, fragment = uri.partition("#")
+    rest = body[len("ss://"):]
+    if "@" not in rest:
+        decoded = _b64(rest.split("?", 1)[0].split("/", 1)[0])
+        if not decoded or "@" not in decoded:
+            raise ValueError("Ключ Shadowsocks не разобран")
+        rest = decoded
+    userinfo, _, hostpart = rest.rpartition("@")
+    plain = unquote(userinfo)
+    creds = plain if ":" in plain else (_b64(userinfo) or "")
+    method, sep, password = creds.partition(":")
+    if not sep or not password:
+        raise ValueError("В ключе Shadowsocks нет шифра или пароля")
+    try:
+        parts = urlsplit("ss://x@" + hostpart)
+        server, port = (parts.hostname or "").strip(), parts.port
+    except ValueError:
+        raise ValueError("В ключе неверный порт сервера") from None
+    if not server or not port:
+        raise ValueError("В ключе Shadowsocks нет адреса сервера или порта")
+    method = method.strip().lower()
+    if method not in SS_METHODS:
+        raise ValueError(f"Шифр Shadowsocks «{method}» устарел и не поддерживается — попросите у VPN-сервиса "
+                         "ключ с aes-256-gcm, chacha20-ietf-poly1305 или 2022-blake3")
+    q = dict(parse_qsl(parts.query, keep_blank_values=True))
+    plugin, _, opts = unquote(q.get("plugin", "")).partition(";")
+    if plugin and plugin not in SS_PLUGINS:
+        raise ValueError(f"Плагин Shadowsocks «{plugin}» не поддерживается (подходят obfs-local и v2ray-plugin)")
+    return VlessKey(uri=uri, name=unquote(fragment).strip() or f"{server}:{port}", server=server, port=port,
+                    uuid=password, protocol="shadowsocks", security="none", transport="", method=method,
+                    plugin=SS_PLUGINS.get(plugin, ""), plugin_opts=opts)
+
+
+def parse_vless(uri: str) -> VlessKey:
+    """Разбор ключа сервера: vless://uuid@host:port?параметры#имя (формат Xray / v2rayN), а также
+    hysteria2://…, trojan://… и ss://… Ключи с транспортом XHTTP или шифрованием VLESS работают через Xray."""
+    uri = uri.strip()
+    low = uri.lower()
+    if low.startswith(HYSTERIA2_SCHEMES):
+        return parse_hysteria2(uri)
+    if low.startswith("trojan://"):
+        return parse_trojan(uri)
+    if low.startswith("ss://"):
+        return parse_ss(uri)
+    if not low.startswith("vless://"):
+        raise ValueError("Это не ключ VPN — он должен начинаться с vless://, trojan://, ss:// или hysteria2://")
+    parts, uuid, server, port, q = _split_uri(uri, "идентификатора (UUID)")
+    encryption = (q.get("encryption") or "none").strip()
     flow = q.get("flow", "")
     if flow.startswith("xtls-rprx-vision"):
         flow = "xtls-rprx-vision"
     elif flow:
         raise ValueError(f"Режим flow «{flow}» не поддерживается")
-
-    key = VlessKey(
-        uri=uri, name=unquote(parts.fragment).strip() or f"{server}:{port}", server=server, port=port,
-        uuid=uuid, security=security, transport=transport, flow=flow,
-        sni=q.get("sni") or q.get("peer") or "", fingerprint=q.get("fp", "").lower(),
-        public_key=q.get("pbk", ""), short_id=q.get("sid", ""),
-        alpn=[a.strip() for a in q.get("alpn", "").split(",") if a.strip()],
-        insecure=q.get("allowInsecure", q.get("insecure", "")).lower() in ("1", "true"),
-        path=q.get("path", ""), host=q.get("host", ""), service_name=q.get("serviceName", ""),
-    )
-    if security == "reality":
-        if not key.public_key:
-            raise ValueError("В ключе Reality нет открытого ключа сервера (pbk)")
-        if not key.sni:
-            raise ValueError("В ключе Reality нет имени сайта для маскировки (sni)")
-    return key
+    return VlessKey(uri=uri, name=unquote(parts.fragment).strip() or f"{server}:{port}", server=server, port=port,
+                    uuid=uuid, flow=flow, encryption=encryption, **_stream(q))
 
 
 def _decode_base64(text: str) -> Optional[str]:
@@ -328,6 +414,34 @@ def _xray_hysteria_link(ob: Dict[str, Any], name: str) -> Optional[str]:
     return f"hysteria2://{quote(auth, safe='')}@{hostpart}:{port}/?{query}#{quote(name or host)}"
 
 
+def _xray_simple_link(ob: Dict[str, Any], name: str) -> Optional[str]:
+    """Исходящее Trojan или Shadowsocks из Xray JSON → ссылка trojan:// или ss://."""
+    try:
+        srv = (ob.get("settings") or {}).get("servers")[0]
+        host, port = str(srv["address"]), int(srv["port"])
+        password = str(srv["password"])
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    hostpart = f"[{host}]" if ":" in host else host
+    tail = f"#{quote(name or host)}"
+    if ob.get("protocol") == "shadowsocks":
+        creds = base64.urlsafe_b64encode(f"{srv.get('method', '')}:{password}".encode()).decode().rstrip("=")
+        return f"ss://{creds}@{hostpart}:{port}{tail}"
+    ss = ob.get("streamSettings") or {}
+    sec = ss.get("security") or "tls"
+    q: Dict[str, str] = {"security": sec, "type": ss.get("network") or "tcp"}
+    t = ss.get("realitySettings" if sec == "reality" else "tlsSettings") or {}
+    q.update(sni=t.get("serverName", ""), fp=t.get("fingerprint", ""), pbk=t.get("publicKey", ""),
+             sid=t.get("shortId", ""))
+    if q["type"] == "ws":
+        w = ss.get("wsSettings") or {}
+        q.update(path=w.get("path", ""), host=(w.get("headers") or {}).get("Host", "") or w.get("host", ""))
+    elif q["type"] == "grpc":
+        q["serviceName"] = (ss.get("grpcSettings") or {}).get("serviceName", "")
+    query = urlencode({k: v for k, v in q.items() if v not in ("", None)})
+    return f"trojan://{quote(password, safe='')}@{hostpart}:{port}?{query}{tail}"
+
+
 def _xray_json_links(text: str, skipped: Optional[List[str]] = None) -> Optional[List[str]]:
     """Подписка в формате Xray JSON (так её отдают Happ и Streisand): список готовых конфигов Xray.
     Из каждого берётся исходящее VLESS и пересобирается в ссылку vless://. None — это не JSON.
@@ -357,6 +471,12 @@ def _xray_json_links(text: str, skipped: Optional[List[str]] = None) -> Optional
                 log.info("Подписка: сервер Hysteria «%s» не разобран, устройство: %s",
                          name, json.dumps(_skeleton(ob), ensure_ascii=False))
                 others.insert(0, _BROKEN_HYSTERIA)
+                continue
+            if isinstance(ob, dict) and ob.get("protocol") in ("trojan", "shadowsocks"):
+                link = _xray_simple_link(ob, name)
+                if link:
+                    links.append(link)
+                    break
                 continue
             if not isinstance(ob, dict) or ob.get("protocol") != "vless":
                 continue
@@ -395,9 +515,11 @@ def _xray_json_links(text: str, skipped: Optional[List[str]] = None) -> Optional
             elif net == "httpupgrade":
                 h = ss.get("httpupgradeSettings") or {}
                 q.update(path=h.get("path", ""), host=h.get("host", ""))
-            elif net == "xhttp":
-                x = ss.get("xhttpSettings") or {}
-                q.update(path=x.get("path", ""), host=x.get("host", ""))
+            elif net in ("xhttp", "splithttp"):
+                x = ss.get("xhttpSettings") or ss.get("splithttpSettings") or {}
+                q.update(path=x.get("path", ""), host=x.get("host", ""), mode=x.get("mode", ""))
+                if isinstance(x.get("extra"), dict) and x["extra"]:
+                    q["extra"] = json.dumps(x["extra"], separators=(",", ":"))
             query = urlencode({k: v for k, v in q.items() if v not in ("", None)})
             hostpart = f"[{host}]" if ":" in host else host
             links.append(f"vless://{quote(uid)}@{hostpart}:{port}?{query}#{quote(name or host)}")
@@ -441,7 +563,7 @@ def parse_keys(text: str) -> Tuple[List[VlessKey], List[str]]:
     other += len(json_skipped)
     if other:
         kinds = f" ({', '.join(sorted(set(json_skipped)))})" if json_skipped else ""
-        problems.append(f"пропущено ключей других типов (не VLESS и не Hysteria2){kinds}: {other}")
+        problems.append(f"пропущено ключей других типов (не VLESS, Trojan, Shadowsocks или Hysteria2){kinds}: {other}")
     return keys, problems
 
 
@@ -644,7 +766,7 @@ def parse_input(text: str) -> ParsedInput:
         out.profiles += [vless_profile(k) for k in keys]
         out.problems += problems
         if not keys and not problems and not out.profiles and not out.subscriptions:
-            out.problems.append("Не нашёл ключей. Подходят vless://…, hysteria2://…, vpn://… (AmneziaVPN), "
+            out.problems.append("Не нашёл ключей. Подходят vless://…, trojan://…, ss://…, hysteria2://…, vpn://… (AmneziaVPN), "
                                 "конфиг AmneziaWG (.conf) или ссылка на подписку.")
     return out
 
@@ -676,29 +798,25 @@ def hysteria2_outbound(key: VlessKey, tag: str) -> Dict[str, Any]:
     return ob
 
 
-def outbound(key: VlessKey, tag: str = "proxy") -> Dict[str, Any]:
-    if key.protocol == "hysteria2":
-        return hysteria2_outbound(key, tag)
-    ob: Dict[str, Any] = {"type": "vless", "tag": tag, "server": key.server, "server_port": key.port,
-                          "uuid": key.uuid, "packet_encoding": "xudp"}
-    if key.flow:
-        ob["flow"] = key.flow
-    if key.security in ("tls", "reality"):
-        tls: Dict[str, Any] = {"enabled": True}
-        server_name = key.sni or ("" if _is_ip(key.server) else key.server)
-        if server_name:
-            tls["server_name"] = server_name
-        if key.alpn:
-            tls["alpn"] = key.alpn
-        if key.insecure:
-            tls["insecure"] = True
-        fp = key.fingerprint if key.fingerprint in UTLS_FINGERPRINTS else ""
-        if key.security == "reality":
-            tls["utls"] = {"enabled": True, "fingerprint": fp or "chrome"}
-            tls["reality"] = {"enabled": True, "public_key": key.public_key, "short_id": key.short_id}
-        elif fp:
-            tls["utls"] = {"enabled": True, "fingerprint": fp}
-        ob["tls"] = tls
+def _tls(key: VlessKey) -> Dict[str, Any]:
+    tls: Dict[str, Any] = {"enabled": True}
+    server_name = key.sni or ("" if _is_ip(key.server) else key.server)
+    if server_name:
+        tls["server_name"] = server_name
+    if key.alpn:
+        tls["alpn"] = key.alpn
+    if key.insecure:
+        tls["insecure"] = True
+    fp = key.fingerprint if key.fingerprint in UTLS_FINGERPRINTS else ""
+    if key.security == "reality":
+        tls["utls"] = {"enabled": True, "fingerprint": fp or "chrome"}
+        tls["reality"] = {"enabled": True, "public_key": key.public_key, "short_id": key.short_id}
+    elif fp:
+        tls["utls"] = {"enabled": True, "fingerprint": fp}
+    return tls
+
+
+def _transport(key: VlessKey) -> Optional[Dict[str, Any]]:
     if key.transport == "ws":
         tr: Dict[str, Any] = {"type": "ws", "path": key.path or "/"}
         m = re.search(r"[?&]ed=(\d+)", tr["path"])
@@ -708,19 +826,50 @@ def outbound(key: VlessKey, tag: str = "proxy") -> Dict[str, Any]:
             tr["early_data_header_name"] = "Sec-WebSocket-Protocol"
         if key.host:
             tr["headers"] = {"Host": key.host}
-        ob["transport"] = tr
-    elif key.transport == "grpc":
-        ob["transport"] = {"type": "grpc", "service_name": key.service_name}
-    elif key.transport == "http":
+        return tr
+    if key.transport == "grpc":
+        return {"type": "grpc", "service_name": key.service_name}
+    if key.transport == "http":
         tr = {"type": "http", "path": key.path or "/"}
         hosts = [h.strip() for h in key.host.split(",") if h.strip()]
         if hosts:
             tr["host"] = hosts
-        ob["transport"] = tr
-    elif key.transport == "httpupgrade":
+        return tr
+    if key.transport == "httpupgrade":
         tr = {"type": "httpupgrade", "path": key.path or "/"}
         if key.host:
             tr["host"] = key.host
+        return tr
+    return None
+
+
+def outbound(key: VlessKey, tag: str = "proxy") -> Dict[str, Any]:
+    if key.needs_xray:
+        # XHTTP и шифрование VLESS sing-box не умеет — сервер обслуживает Xray, sing-box ходит к нему по SOCKS
+        if not key.local_port:
+            raise RuntimeError(f"Сервер «{key.name}» работает через Xray, а он не запущен")
+        return {"type": "socks", "tag": tag, "server": "127.0.0.1", "server_port": key.local_port, "version": "5"}
+    if key.protocol == "hysteria2":
+        return hysteria2_outbound(key, tag)
+    if key.protocol == "shadowsocks":
+        ob: Dict[str, Any] = {"type": "shadowsocks", "tag": tag, "server": key.server, "server_port": key.port,
+                              "method": key.method, "password": key.uuid}
+        if key.plugin:
+            ob["plugin"] = key.plugin
+            if key.plugin_opts:
+                ob["plugin_opts"] = key.plugin_opts
+        return ob
+    if key.protocol == "trojan":
+        ob = {"type": "trojan", "tag": tag, "server": key.server, "server_port": key.port, "password": key.uuid}
+    else:
+        ob = {"type": "vless", "tag": tag, "server": key.server, "server_port": key.port,
+              "uuid": key.uuid, "packet_encoding": "xudp"}
+        if key.flow:
+            ob["flow"] = key.flow
+    if key.security in ("tls", "reality"):
+        ob["tls"] = _tls(key)
+    tr = _transport(key)
+    if tr:
         ob["transport"] = tr
     return ob
 

@@ -23,7 +23,7 @@ import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import github, winutil
 from .log import log
@@ -327,6 +327,7 @@ def pick_log_lines(dump: str, since: float = 0, lines: int = 10) -> str:
 class AwgManager:
     def __init__(self, root: Path):
         self.root = root
+        self.on_handshake: Optional[Callable[[bool], None]] = None  # итог проверки рукопожатия после запуска
 
     @property
     def exe(self) -> Path:
@@ -471,10 +472,17 @@ class AwgManager:
         """Служба запущена — но ответил ли сервер? Без рукопожатия трафик через VPN не идёт
         (например, провайдер режет подключение к серверу). Пишем итог в журнал программы."""
         try:
-            return self._check_handshake(started, timeout)
+            ok = self._check_handshake(started, timeout)
         except Exception as exc:  # проверка только для журнала — работу VPN она не трогает
             log.debug("AmneziaWG: проверка рукопожатия: %r", exc)
             return None
+        cb = self.on_handshake
+        if cb is not None and ok is not None:
+            try:
+                cb(ok)
+            except Exception as exc:
+                log.debug("AmneziaWG: on_handshake: %r", exc)
+        return ok
 
     def _check_handshake(self, started: float, timeout: float) -> Optional[bool]:
         deadline = time.monotonic() + timeout

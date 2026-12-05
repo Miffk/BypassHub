@@ -37,6 +37,8 @@ class Paths:
         self.tgproxy = self.root / "tgwsproxy"
         self.singbox = self.root / "vpn" / "sing-box"
         self.amneziawg = self.root / "vpn" / "amneziawg"
+        self.xray = self.root / "vpn" / "xray"
+        self.xray_log = self.logs / "xray.log"
         self.vpn_log = self.logs / "vpn.log"
         self.show_flag = self.root / "show.flag"
         self.lock_file = self.root / "instance.lock"
