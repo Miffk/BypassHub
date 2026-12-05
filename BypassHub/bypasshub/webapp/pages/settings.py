@@ -1,4 +1,4 @@
-"""Настройки (как qtui/settings_page.py): оформление, запуск и окно, горячие клавиши, резервная копия."""
+"""Настройки: оформление, запуск и окно, горячие клавиши, резервная копия."""
 from __future__ import annotations
 
 import time
@@ -57,8 +57,6 @@ def build(app):
                        "Через Планировщик заданий Windows — с правами администратора и без запроса UAC.",
                   disabled="autostart" in app.busy),
         *[ui.toggle(f"app.{k}", text, s.get("app", k)) for k, text in APP_SWITCHES],
-        ui.toggle("ui.web", "Новый интерфейс (это окно)", s.get("app", "ui") != "qt",
-                  help="Выключите, чтобы вернуться к прежнему окну. Изменение — после перезапуска BypassHub."),
         ui.buttons(ui.button("wizard", "Мастер первого запуска", icon="bolt",
                              tip="Заново: что нужно — обход, Telegram, VPN, — и BypassHub сам всё включит")),
     ]))
@@ -280,11 +278,6 @@ def _app_switch(key):
     return lambda app, on: app.core.settings.set("app", key, bool(on))
 
 
-def _ui_web(app, on):
-    app.core.settings.set("app", "ui", "web" if on else "qt")
-    return ui.info("Прежнее окно откроется после перезапуска BypassHub." if not on else "Готово.")
-
-
 # ------------------------------------------------------------------ горячие клавиши
 
 def _hk_apply(app):
@@ -364,7 +357,7 @@ ACTIONS = {
     "theme.flutter": lambda app, label: app.core.settings.set("appearance", "flutter",
                                                              flutter.label_to_value(str(label))),
     "theme.color": _color, "theme.color.add": _color_add, "theme.color.remove": _color_remove, "theme.tint": _tint,
-    "autostart": _autostart, "ui.web": _ui_web, "hotkeys.enabled": _hk_enabled, "hotkey.set": _hk_set,
+    "autostart": _autostart, "hotkeys.enabled": _hk_enabled, "hotkey.set": _hk_set,
     "hotkey.clear": _hk_clear, "hotkeys.defaults": _hk_defaults,
     "data.open": lambda app, v: winutil.open_path(app.core.paths.root), "data.export": _export,
     "data.import": _import, "url": lambda app, url: app.open_url(str(url)),

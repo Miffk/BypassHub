@@ -164,8 +164,8 @@ TG WS Proxy и тот же VPN с раздельным туннелирован�
   и выбираются в «Оформлении»: «Бабочка», «Крылья», «Звёздный рой» или все по очереди).
 - Тема меняется на лету, без перезапуска.
 - Подробные пояснения спрятаны в кружок «?», редкие настройки — в раскрывающиеся разделы, поэтому страницы короткие.
-- Хотите прежнее окно — **Настройки** → «Запуск и окно» → выключите «Новый интерфейс» и перезапустите BypassHub.
-  Если новое окно не сможет запуститься (например, в Windows нет движка WebView2), BypassHub сам откроет прежнее.
+- С версии 2.0 окно одно — прежние окна (Qt и Tk) убраны, поэтому BypassHub стал заметно легче. Если в Windows
+  нет движка Microsoft Edge WebView2 (бывает на урезанных сборках Windows 10), BypassHub предложит его скачать.
 
 ### Горячие клавиши
 
@@ -531,7 +531,6 @@ build.bat
 - базы раздельного туннелирования [roscomvpn](https://github.com/hydraponique/roscomvpn-routing) — **hydraponique**;
 - окно — [pywebview](https://github.com/r0x0r/pywebview) (BSD-3-Clause), в Linux — QtWebEngine из [Qt for Python](https://www.qt.io/qt-for-python) (LGPL-3.0),
   шрифт [Inter](https://rsms.me/inter/) — **Rasmus Andersson** (OFL-1.1).
-- прежнее окно — [Qt for Python](https://www.qt.io/qt-for-python) и [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
 
 BypassHub для Windows не содержит кода zapret, tg-ws-proxy, sing-box и AmneziaWG: он скачивает их официальные
 релизы с GitHub авторов. Версия для Android включает sing-box и amneziawg-go в своё ядро и поэтому распространяется

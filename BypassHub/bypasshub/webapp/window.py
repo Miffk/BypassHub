@@ -1,5 +1,5 @@
 """Окно на HTML: pywebview (в Windows — встроенный движок Edge WebView2), трей, горячие клавиши,
-запуск и обновления — то же, что делает окно Qt (qtui/app.py), но для страницы webui."""
+запуск и обновления."""
 from __future__ import annotations
 
 import threading
@@ -344,6 +344,14 @@ def run(core: Core, start_minimized: bool = False) -> int:
     return 0
 
 
+def tray_icon(zapret_on: bool, tg_on: bool, vpn_on: bool):
+    """Значок трея Qt со статусной точкой — тот же рисунок, что у трея Windows (Pillow)."""
+    from PIL.ImageQt import ImageQt
+    from PySide6.QtGui import QIcon, QPixmap
+    from ..tray import make_icon
+    return QIcon(QPixmap.fromImage(ImageQt(make_icon(zapret_on, tg_on, vpn_on))))
+
+
 class _QtTray:
     """Трей для Linux (окно на QtWebEngine): QSystemTrayIcon в потоке окна; обновления состояния
     приходят из других потоков — через сигнал."""
@@ -352,7 +360,6 @@ class _QtTray:
         from PySide6.QtCore import QObject, Signal
         from PySide6.QtGui import QAction
         from PySide6.QtWidgets import QMenu, QSystemTrayIcon
-        from ..qtui.app import tray_icon
         if not QSystemTrayIcon.isSystemTrayAvailable():
             raise RuntimeError("трей недоступен")
 

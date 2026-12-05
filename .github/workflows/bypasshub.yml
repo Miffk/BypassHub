@@ -46,7 +46,7 @@ jobs:
           python -m PyInstaller --noconfirm --onefile --windowed --uac-admin
           --name BypassHub --icon assets/icon.ico
           --add-data "assets;assets" --add-data "bypasshub/webui;bypasshub/webui"
-          --collect-data customtkinter --collect-data certifi
+          --collect-data certifi --exclude-module tkinter --exclude-module _tkinter
           --collect-all webview --collect-all clr_loader --hidden-import clr
           --hidden-import pystray._win32
           main.py
@@ -67,7 +67,7 @@ jobs:
             Write-Output "::error::Новое окно (HTML) не запустилось в собранном exe"
             exit 1
           }
-          if ($log -match "Новый интерфейс не запустился") {
+          if ($log -match "Окно не запустилось") {
             Write-Output "::error::Новое окно упало при запуске"
             exit 1
           }
@@ -143,17 +143,7 @@ jobs:
 
       - name: Build
         run: >
-          python -m PyInstaller --noconfirm --onefile --windowed
-          --name BypassHub-linux-x86_64
-          --add-data "assets:assets" --add-binary "bypasshub-awg:bin"
-          --add-data "bypasshub/webui:bypasshub/webui"
-          --collect-all webview --collect-submodules qtpy
-          --hidden-import PySide6.QtWebEngineWidgets --hidden-import PySide6.QtWebEngineCore
-          --hidden-import PySide6.QtWebChannel --hidden-import PySide6.QtNetwork
-          --collect-data customtkinter --collect-data certifi
-          --collect-submodules httpx --collect-submodules httpcore --collect-submodules anyio
-          --collect-submodules h2
-          main.py
+          python -m PyInstaller --noconfirm linux.spec
 
       - name: Smoke test
         env:
@@ -167,7 +157,7 @@ jobs:
           log=$(cat "$data/logs/bypasshub.log" 2>/dev/null || true)
           echo "$log"
           kill $pid 2>/dev/null || true
-          if ! echo "$log" | grep -q "Интерфейс: HTML" || echo "$log" | grep -q "Новый интерфейс не запустился"; then
+          if ! echo "$log" | grep -q "Интерфейс: HTML" || echo "$log" | grep -q "Окно не запустилось"; then
             echo "::error::Новое окно (QtWebEngine) не запустилось в собранной программе"
             exit 1
           fi

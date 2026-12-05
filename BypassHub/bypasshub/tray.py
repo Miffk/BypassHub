@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING, Optional
+from typing import Any, Optional
 
 from PIL import Image, ImageDraw
 
@@ -10,8 +10,6 @@ from . import APP_NAME
 from .log import log
 from .paths import resource_path
 
-if TYPE_CHECKING:
-    from .gui.app import App
 
 
 def _base_icon() -> Image.Image:
@@ -39,7 +37,7 @@ def make_icon(zapret_on: bool, tg_on: bool, vpn_on: bool = False) -> Image.Image
 
 
 class Tray:
-    def __init__(self, app: "App"):
+    def __init__(self, app: Any):
         import pystray  # импорт здесь: без графической среды pystray падает при импорте
         self._pystray = pystray
         self.app = app

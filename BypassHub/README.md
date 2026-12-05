@@ -78,18 +78,15 @@ build.bat
 
 ## Интерфейс
 
-- Окно написано на Qt (PySide6): `bypasshub/qtui/` — `app.py` (главное окно, трей, фоновые задачи),
-  `style.py` (таблица стилей из палитры темы), `widgets.py` (карточки, переключатели, плитки),
-  страницы `home.py`, `zapret_page.py`, `tg_page.py`, `vpn_page.py`, `updates_page.py`, `settings_page.py`,
-  `log_page.py` и окна `dialogs.py`. Цвета тем — `bypasshub/palette.py` (общие для обоих интерфейсов).
-- Страницы собираются из `W.section(...)`: `hint` — одна короткая строка под заголовком, `help` — подробности
-  в кружке «?» (всплывающая подсказка), `collapsible=True, key=...` — сворачиваемый раздел для редких настроек
-  (раскрытые запоминаются в `settings.ui.expanded`, сводка рядом с заголовком — `card.set_note`). Пояснения
-  длиннее строки пишем в `help`, а не абзацем на странице.
-- Прежнее окно на customtkinter (`bypasshub/gui/`) осталось запасным: оно открывается, если Qt не смог
-  загрузиться, или при запуске с ключом `--classic-ui`.
-- Проверка плавности на настоящей Windows — workflow `ui-check.yml` (`tools/ui_check.py`): время переключения
-  вкладок и шага прокрутки, снимки окна.
+- Окно — страница на HTML (`bypasshub/webui/`: `index.html`, `app.js`, `forms.js`, `home.js`, `morph.js`, стили)
+  в pywebview: в Windows — движок Edge WebView2, в Linux — QtWebEngine. `bypasshub/webapp/window.py` — окно, трей,
+  запуск; `controller.py` — состояние и действия; `pages/*.py` — описание страниц (что нарисовать) и их действия.
+  Цвета тем — `bypasshub/palette.py`.
+- Страницы собираются из `ui.section(...)`: `hint` — одна короткая строка под заголовком, `help` — подробности
+  в кружке «?», `collapsible=True, key=...` — сворачиваемый раздел для редких настроек (раскрытые запоминаются
+  в `settings.ui.expanded`). Пояснения длиннее строки пишем в `help`, а не абзацем на странице.
+- Прежние окна (Qt и customtkinter) убраны в 2.0. Сборка для Linux — `linux.spec`: из Qt в неё попадает только то,
+  что нужно окну.
 
 ## VPN
 

@@ -1,4 +1,4 @@
-"""Страница VPN (как qtui/vpn_page.py): серверы и подписки, добавление ключей, режим, kill switch,
+"""Страница VPN: серверы и подписки, добавление ключей, режим, kill switch,
 программы мимо VPN, движки."""
 from __future__ import annotations
 

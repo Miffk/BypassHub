@@ -1,4 +1,4 @@
-"""Страница Zapret — всё, что умеет service.bat, кнопками (как qtui/zapret_page.py)."""
+"""Страница Zapret — всё, что умеет service.bat, кнопками."""
 from __future__ import annotations
 
 import os
