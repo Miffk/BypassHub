@@ -130,3 +130,21 @@ def test_page(app, core):
     assert app.act("traffic", "rule.add", {"rule.target": "плохо", "rule.route": "Через VPN"}).get("error") is None
     app.act("traffic", "rule.remove", "chatgpt.com")
     assert core.settings.get("vpn", "sites_proxy") == []
+
+
+def test_presets(app, core):
+    ai = next(p for p in traffic.presets() if p.key == "ai")
+    assert not traffic.preset_on(core, ai)
+    assert app.act("traffic", "preset", "ai|on")["toast"]
+    assert traffic.preset_on(core, ai) and "claude.ai" in core.settings.get("vpn", "sites_proxy")
+    games = next(p for p in traffic.presets() if p.key == "games")
+    app.act("traffic", "preset", "games|on")
+    assert traffic.preset_on(core, games) and core.settings.get("vpn", "exclude_apps")
+    app.act("traffic", "preset", "video|on")
+    assert "googlevideo.com" in core.zapret.read_user_list("list-general-user.txt").splitlines()
+    rows = next(b for b in app.poll("traffic")["page"]["blocks"] if b.get("key") == "traffic.presets")["items"][0]["rows"]
+    assert all(r["active"] and r["actions"][0]["label"] == "Убрать" for r in rows)
+    for key in ("ai", "games", "video"):
+        app.act("traffic", "preset", f"{key}|off")
+    assert traffic.rules(core) == []
+    assert "googlevideo.com" not in core.zapret.read_user_list("list-general-user.txt").splitlines()

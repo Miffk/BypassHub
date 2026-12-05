@@ -75,12 +75,23 @@ def build(app):
     ru = core.settings.get("vpn", "ru_direct")
     builtin = ("Встроенные правила: локальная сеть — напрямую" + (", российские сайты — напрямую" if ru else "")
                + ", остальное — через VPN, когда он включён. Свои правила важнее встроенных.")
-    blocks = [ui.section("Свои правила", [
+    sets = []
+    for pr in traffic.presets():
+        on = traffic.preset_on(core, pr)
+        sets.append({"id": pr.key, "title": pr.title, "subtitle": pr.about, "right": "включён" if on else "",
+                     "rightColor": "green", "active": on,
+                     "actions": [{"id": "preset", "arg": f"{pr.key}|{'off' if on else 'on'}",
+                                  "label": "Убрать" if on else "Включить", "primary": not on}]})
+    blocks = [ui.section("Готовые наборы", [ui.listing("presets", sets)],
+                         help="Правила для популярных сайтов и программ — одной кнопкой. Включённый набор виден "
+                              "ниже, в своих правилах: там любое из них можно убрать по одному.",
+                         key="traffic.presets"),
+              ui.section("Свои правила", [
         ui.field("rule.target", st.get("target", ""), placeholder="discord.com, game.exe…",
                  buttons=[ui.button("rule.add", "Добавить", primary=True, icon="plus", collect=True)]),
         ui.segmented("rule.route", ROUTE_LABELS, st.get("route", ROUTE_LABELS[0]), local=True),
-        ui.listing("rules", rows, empty="Своих правил пока нет — добавьте сайт или программу выше или нажмите "
-                                        "кнопку у соединения ниже."),
+        dict(ui.listing("rules", rows, empty="Своих правил пока нет — добавьте сайт или программу выше, включите "
+                                             "готовый набор или нажмите кнопку у соединения ниже."), scroll=320),
         ui.text(builtin, "small"),
     ], help="Сайт — вместе со всеми поддоменами. «Напрямую + zapret» — мимо VPN, но с обходом блокировок zapret "
             "(сайт добавляется и в свой список zapret). Программа: «Напрямую» — мимо VPN (как список «Мимо VPN» на "
@@ -185,9 +196,21 @@ def _conn_app(app, program):
     return ui.done(f"{name} — мимо VPN")
 
 
+def _preset(app, arg):
+    key, _, mode = str(arg).partition("|")
+    pr = next((p for p in traffic.presets() if p.key == key), None)
+    if pr is None:
+        return ui.error(f"Нет такого набора: {key}")
+    on = mode != "off"
+    vpn_changed, zapret_changed = traffic.apply_preset(app.core, key, on)
+    log.info("Набор «%s» %s", pr.title, "включён" if on else "убран")
+    _apply(app, vpn_changed, zapret_changed)
+    return ui.done(f"{pr.title}: {'включено' if on else 'убрано'}")
+
+
 def _conns_refresh(app, _):
     app.page_state["traffic"]["at"] = 0
 
 
-ACTIONS = {"rule.add": _add, "rule.remove": _remove, "conn.route": _conn_route, "conn.app": _conn_app,
+ACTIONS = {"preset": _preset, "rule.add": _add, "rule.remove": _remove, "conn.route": _conn_route, "conn.app": _conn_app,
            "conns.refresh": _conns_refresh}

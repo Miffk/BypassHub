@@ -113,6 +113,60 @@ def _drop_site(core, domain: str) -> bool:
         return False
 
 
+# ------------------------------------------------------------------ готовые наборы
+
+@dataclass
+class Preset:
+    key: str
+    title: str
+    about: str
+    route: str               # куда: vpn | zapret | app_direct
+    items: List[str]
+
+
+def presets() -> List[Preset]:
+    from . import winutil
+    launchers = (["steam", "steamwebhelper", "heroic", "lutris", "legendary"] if winutil.IS_LINUX else
+                 ["steam.exe", "steamwebhelper.exe", "steamservice.exe", "epicgameslauncher.exe",
+                  "epicwebhelper.exe", "riotclientservices.exe", "riot client.exe", "leagueclient.exe",
+                  "battle.net.exe", "eadesktop.exe", "upc.exe", "ubisoftconnect.exe"])
+    return [
+        Preset("ai", "Нейросети через VPN", "ChatGPT, Claude, Gemini, Perplexity, Grok, Copilot, Midjourney — "
+               "всегда через VPN (из России они не открываются)", "vpn",
+               ["chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "sora.com", "claude.ai",
+                "anthropic.com", "claudeusercontent.com", "gemini.google.com", "aistudio.google.com",
+                "notebooklm.google.com", "generativelanguage.googleapis.com", "perplexity.ai", "grok.com", "x.ai",
+                "copilot.microsoft.com", "midjourney.com"]),
+        Preset("games", "Игровые лаунчеры мимо VPN", "Steam, Epic Games, Riot (Valorant, LoL), Battle.net, EA, "
+               "Ubisoft — напрямую: игры качаются на полной скорости, пинг ниже", "app_direct", launchers),
+        Preset("video", "YouTube и Discord мимо VPN, через zapret", "Видео и голос — напрямую с обходом zapret: "
+               "VPN не тратит трафик и не тормозит видео", "zapret",
+               ["youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "ggpht.com", "youtube-nocookie.com",
+                "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media",
+                "discordcdn.com"]),
+    ]
+
+
+def preset_on(core, p: Preset) -> bool:
+    """Набор включён: все его правила на месте и ведут туда же."""
+    have = {(r.target, r.route) for r in rules(core)}
+    names = vpn.clean_exe_names(p.items) if p.route == "app_direct" else vpn.clean_domains(p.items)
+    return all((n, p.route) in have for n in names)
+
+
+def apply_preset(core, key: str, on: bool) -> Tuple[bool, bool]:
+    """Включить или убрать набор. (менять ли VPN, менять ли zapret)."""
+    p = next(x for x in presets() if x.key == key)
+    vpn_changed = zapret_changed = False
+    for item in p.items:
+        if on:
+            _, v, z = set_rule(core, item, p.route)
+        else:
+            v, z = remove_rule(core, item)
+        vpn_changed, zapret_changed = vpn_changed or v, zapret_changed or z
+    return vpn_changed, zapret_changed
+
+
 # ------------------------------------------------------------------ соединения
 
 @dataclass
@@ -260,5 +314,5 @@ def snapshot(core, vs) -> Tuple[str, List[Conn]]:
     return "system", from_system(bool(vs.running))
 
 
-__all__ = ["ROUTES", "Rule", "Conn", "rules", "set_rule", "remove_rule", "from_clash", "from_system", "snapshot",
+__all__ = ["ROUTES", "Rule", "Conn", "Preset", "presets", "preset_on", "apply_preset", "rules", "set_rule", "remove_rule", "from_clash", "from_system", "snapshot",
            "summary", "matches", "is_app"]
