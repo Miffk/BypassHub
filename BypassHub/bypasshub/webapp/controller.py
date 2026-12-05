@@ -22,7 +22,7 @@ from . import ui
 
 NAV = [
     ("home", "Главная", "home"), ("zapret", "Zapret", "shield"), ("tg", "TG WS Proxy", "send"),
-    ("vpn", "VPN", "vpn"), ("updates", "Обновления", "sync"), ("changelog", "Что нового", "news"),
+    ("vpn", "VPN", "vpn"), ("traffic", "Трафик", "route"), ("updates", "Обновления", "sync"), ("changelog", "Что нового", "news"),
     ("settings", "Настройки", "settings"), ("log", "Журнал", "list"),
 ]
 PING_MAX_AGE = 300       # с: при открытии главной/VPN пинг обновляется, если старше

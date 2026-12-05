@@ -21,7 +21,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import github, linux, winutil
 from .log import log
@@ -676,6 +676,44 @@ class ZapretManager:
             content = USER_LISTS[name][1].strip()  # пустой список ломает winws
         _atomic_write(self.lists / name, content + "\n")
         log.info("Сохранён список %s", name)
+
+    def bypass_domains(self) -> Tuple[Set[str], Set[str]]:
+        """(домены, к которым применяется обход, домены-исключения) — из списков lists/list-*.txt."""
+        on: Set[str] = set()
+        off: Set[str] = set()
+        try:
+            files = sorted(self.lists.glob("list-*.txt"))
+        except OSError:
+            return on, off
+        for f in files:
+            target = off if "exclude" in f.name else on
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                d = line.strip().lower()
+                if d and not d.startswith("#"):
+                    target.add(d.lstrip("."))
+        return on, off
+
+    def add_bypass_domain(self, domain: str) -> bool:
+        """Добавить сайт в свой список обхода. False — уже был."""
+        text = self.read_user_list("list-general-user.txt")
+        have = {ln.strip().lower() for ln in text.splitlines()}
+        if domain in have:
+            return False
+        self.write_user_list("list-general-user.txt", text.rstrip("\n") + "\n" + domain)
+        return True
+
+    def remove_bypass_domain(self, domain: str) -> bool:
+        text = self.read_user_list("list-general-user.txt")
+        lines = text.splitlines()
+        keep = [ln for ln in lines if ln.strip().lower() != domain]
+        if len(keep) == len(lines):
+            return False
+        self.write_user_list("list-general-user.txt", "\n".join(keep))
+        return True
 
     # ---------------------------------------------------------- исключения программ
     _APP_LINE = re.compile(r"^#\s*app:\s*(.+?)\s*$")

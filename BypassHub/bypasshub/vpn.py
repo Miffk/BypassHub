@@ -784,6 +784,35 @@ def clean_exe_names(names: List[str]) -> List[str]:
     return out
 
 
+def clean_domain(text: str) -> str:
+    """«https://www.Discord.com/app» → «discord.com»; «*.example.org» → «example.org». "" — не домен."""
+    t = text.strip().lower()
+    t = re.sub(r"^[a-z][a-z0-9+.-]*://", "", t)
+    t = t.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    t = t.rsplit("@", 1)[-1]
+    if t.count(":") == 1:
+        t = t.split(":", 1)[0]
+    t = t.lstrip("*.").rstrip(".")
+    if t.startswith("www."):
+        t = t[4:]
+    try:
+        t = t.encode("idna").decode("ascii")  # сайт.рф → xn--80aswg.xn--p1ai
+    except UnicodeError:
+        return ""
+    if "." not in t or not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", t) or t.replace(".", "").isdigit():
+        return ""  # не домен (или IP-адрес)
+    return t
+
+
+def clean_domains(items: List[str]) -> List[str]:
+    out: List[str] = []
+    for item in items:
+        d = clean_domain(str(item))
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
 def exclude_rule(names: List[str]) -> Optional[Dict[str, Any]]:
     """Правило «эти программы — напрямую». По пути без учёта регистра: в Windows имя файла может быть
     VALORANT-Win64-Shipping.exe, а process_name в sing-box сравнивает с учётом регистра."""
@@ -798,7 +827,8 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
                  proxy_port: int = DEFAULT_PROXY_PORT, rule_sets: Optional[Dict[str, Path]] = None,
                  bypass: Optional[List[str]] = None, log_level: str = "info",
                  api: Optional[Tuple[int, str]] = None, exclude_apps: Optional[List[str]] = None,
-                 mark: int = 0) -> Dict[str, Any]:
+                 mark: int = 0, sites_proxy: Optional[List[str]] = None,
+                 sites_direct: Optional[List[str]] = None) -> Dict[str, Any]:
     """config.json для sing-box.
 
     proxy — исходящее «через VPN»: один outbound (VLESS-сервер или туннель AmneziaWG)
@@ -807,7 +837,9 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
     ru_direct — российское напрямую: .ru/.su/.рф и базы roscomvpn (если скачаны);
     bypass — адреса, которые всегда идут мимо (сервер AmneziaWG — иначе петля);
     exclude_apps — программы мимо VPN (имена .exe; только «Весь трафик» — в режиме прокси они и так мимо);
-    mark — метка исходящих пакетов самого sing-box (Linux): по ней их пропускает kill switch."""
+    mark — метка исходящих пакетов самого sing-box (Linux): по ней их пропускает kill switch;
+    sites_proxy / sites_direct — свои правила для сайтов (с поддоменами): всегда через VPN / всегда напрямую.
+    Они важнее встроенных («российское — напрямую»)."""
     rule_sets = {tag: p for tag, p in (rule_sets or {}).items() if p and Path(p).exists()} if ru_direct else {}
     has = [t for t in RULE_SETS if t in rule_sets]
     bypass = [b if "/" in b else (b + "/128" if ":" in b else b + "/32") for b in (bypass or [])]
@@ -822,6 +854,11 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
     if bypass:
         route_rules.append({"ip_cidr": bypass, "outbound": "direct"})
     route_rules.append({"ip_is_private": True, "outbound": "direct"})
+    for sites, outbound, server in ((sites_proxy, "proxy", "dns-remote"), (sites_direct, "direct", "dns-local")):
+        sites = clean_domains(sites or [])
+        if sites:
+            dns_rules.append({"domain_suffix": sites, "server": server})
+            route_rules.append({"domain_suffix": sites, "outbound": outbound})
     if ru_direct:
         proxy_sets = [t for t in PROXY_SETS if t in has]
         if proxy_sets:
@@ -860,6 +897,8 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
     }
     if mark:
         route["default_mark"] = int(mark)
+    if mode == "tun":
+        route["find_process"] = True  # чья это связь — для списка «Соединения сейчас»
     if has:
         route["rule_set"] = [{"type": "local", "tag": tag, "format": "binary", "path": str(rule_sets[tag])}
                              for tag in has]
@@ -1030,7 +1069,8 @@ class VpnManager:
 
     def start(self, proxy: Any, name: str, mode: str, ru_direct: bool, proxy_port: int,
               bypass: Optional[List[str]] = None, exclude_apps: Optional[List[str]] = None,
-              mark: int = 0) -> None:
+              mark: int = 0, sites_proxy: Optional[List[str]] = None,
+              sites_direct: Optional[List[str]] = None) -> None:
         """proxy — исходящее «через VPN»: outbound(VlessKey), awg_outbound(…) или server_group(…)."""
         if not self.is_installed():
             raise RuntimeError("Движок VPN (sing-box) ещё не скачан")
@@ -1040,7 +1080,7 @@ class VpnManager:
         import secrets
         api = (_free_port(), secrets.token_hex(16))
         cfg = build_config(proxy, mode, ru_direct, proxy_port, self.rule_set_paths(), bypass, api=api,
-                           exclude_apps=exclude_apps, mark=mark)
+                           exclude_apps=exclude_apps, mark=mark, sites_proxy=sites_proxy, sites_direct=sites_direct)
         self.write_config(cfg)
         self.check_config()
         if mode == "proxy" and winutil.port_listening(proxy_port):

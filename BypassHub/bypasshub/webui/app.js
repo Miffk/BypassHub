@@ -316,6 +316,7 @@ const App = (() => {
     const t = e.target;
     if (e.key === "Enter" && t.dataset && t.dataset.input && t.tagName === "INPUT") {
       const b = t.closest(".input-row") && t.closest(".input-row").querySelector("[data-act]");
+      if (!t.dataset.submit && b && b.dataset.collect !== undefined) { b.click(); return; }  // форма: как кнопкой
       const id = t.dataset.submit || (b && b.dataset.act);
       if (id) { delete dirty[t.dataset.input]; act(id, t.value); }
     }

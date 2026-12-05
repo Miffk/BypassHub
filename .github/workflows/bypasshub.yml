@@ -79,6 +79,12 @@ jobs:
           $data = Join-Path $env:RUNNER_TEMP "bh-data"
           python tools/zapret_smoke.py $data
 
+      - name: Smoke test sing-box config
+        shell: pwsh
+        run: |
+          # настоящий sing-box принимает настройки BypassHub со всеми правилами (sing-box check)
+          python tools/singbox_smoke.py (Join-Path $env:RUNNER_TEMP "bh-sb")
+
       - uses: actions/upload-artifact@v4
         with:
           name: BypassHub-windows
@@ -193,6 +199,11 @@ jobs:
           data="$RUNNER_TEMP/bh-data"
           sudo modprobe nfnetlink_queue || true
           sudo -E env "PATH=$PATH" python tools/zapret_smoke.py "$data"
+
+      - name: Smoke test sing-box config
+        run: |
+          # настоящий sing-box принимает настройки BypassHub со всеми правилами (sing-box check)
+          python tools/singbox_smoke.py "$RUNNER_TEMP/bh-sb"
 
       - uses: actions/upload-artifact@v4
         with:

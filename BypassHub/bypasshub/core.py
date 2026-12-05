@@ -322,14 +322,15 @@ class Core:
         ru_direct = bool(s.get("vpn", "ru_direct"))
         port = int(s.get("vpn", "proxy_port"))
         exclude = vpn.clean_exe_names(s.get("vpn", "exclude_apps") or []) if mode == "tun" else []
+        sites = dict(sites_proxy=s.get("vpn", "sites_proxy") or [], sites_direct=s.get("vpn", "sites_direct") or [])
         ks = self.killswitch_wanted(mode)
         mark = LINUX_MARK if ks and winutil.IS_LINUX else 0
         tun = dict(tunnel_addrs=[vpn.TUN_ADDRESS], tunnel_ifaces=[vpn.INTERFACE_NAME])
         if profile is not None and profile.kind == "awg":
             conf = awg.parse_conf(profile.data, profile.name)
-            # раздельное туннелирование, режим прокси и программы мимо VPN — через sing-box поверх туннеля;
-            # в Linux — всегда: туннель там отдаёт SOCKS5, а не сетевой адаптер
-            split = ru_direct or mode == "proxy" or bool(exclude) or winutil.IS_LINUX
+            # раздельное туннелирование, режим прокси, программы и сайты мимо VPN — через sing-box поверх
+            # туннеля; в Linux — всегда: туннель там отдаёт SOCKS5, а не сетевой адаптер
+            split = ru_direct or mode == "proxy" or bool(exclude) or bool(sites["sites_direct"]) or winutil.IS_LINUX
             self._ensure_engines(split, True, progress)
             self.singbox.stop()
             if not split:
@@ -349,7 +350,7 @@ class Core:
             socks = self.awg.start(conf, split=True)
             outbound = vpn.socks_outbound(socks) if winutil.IS_LINUX else vpn.awg_outbound(awg.TUNNEL_NAME)
             try:
-                self.singbox.start(outbound, profile.name, mode, ru_direct, port, bypass, exclude, mark=mark)
+                self.singbox.start(outbound, profile.name, mode, ru_direct, port, bypass, exclude, mark=mark, **sites)
             except Exception:
                 self.awg.stop()
                 raise
@@ -363,7 +364,7 @@ class Core:
             name = "Авто — лучший сервер" if selected == vpn.AUTO_TAG else profile.name
             self._killswitch_set(ks, lambda: Plan(apps=[self.singbox.exe], **tun))
             self.singbox.start(vpn.server_group(servers, selected), name, mode, ru_direct, port,
-                               exclude_apps=exclude, mark=mark)
+                               exclude_apps=exclude, mark=mark, **sites)
             self._vpn_parts = ("singbox",)
 
     # ------------------------------------------------------------ kill switch и переподключение

@@ -34,7 +34,7 @@ def core(tmp_path, monkeypatch):
     c.vpn_add(REALITY)
     c.state = {"sb": False, "awg": False, "starts": [], "fail": False}
 
-    def sb_start(proxy, name, mode, ru_direct, port, bypass=None, exclude_apps=None, mark=0):
+    def sb_start(proxy, name, mode, ru_direct, port, bypass=None, exclude_apps=None, mark=0, **sites):
         if c.state["fail"]:
             raise RuntimeError("sing-box завершился сразу после запуска")
         c.state["starts"].append({"mode": mode, "mark": mark, "bypass": bypass})
