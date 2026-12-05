@@ -23,6 +23,7 @@ DEFAULTS: Dict[str, Any] = {
         "mode": "process",         # process — winws.exe запускается программой; service — служба Windows
         "installed_version": "",
         "pinned_version": "",      # выбранная вручную версия: не обновлять до новой («» — всегда последняя)
+        "networks": {},            # сеть (имя Wi-Fi / подключения) → {"strategy": …, "youtube_ws": …}
         "learn_apps": False,       # экспериментально: исключать IP, к которым подключаются выбранные программы
     },
     "tg": {

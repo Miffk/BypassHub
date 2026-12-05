@@ -21,6 +21,8 @@ from .zapret import ZapretManager
 
 ProgressCb = Callable[[str, int, int], None]  # (компонент, сделано, всего)
 WATCH_INTERVAL = 5          # как часто проверять, что VPN работает, с
+SERVICE_WATCH_TICKS = 3     # zapret и TG прокси — каждые 3 проверки VPN (15 с)
+NETWORK_WATCH_TICKS = 12    # какая сейчас сеть — раз в минуту
 RECONNECT_MAX_DELAY = 60    # пауза между попытками переподключения растёт до этого значения, с
 
 
@@ -82,6 +84,9 @@ class Core:
         self._vpn_parts: Tuple[str, ...] = ()
         self._endpoint_cache: Dict[str, List[str]] = {}  # IP серверов AmneziaWG: на случай, если DNS недоступен
         self._watch_stop = threading.Event()
+        self._svc_watch: Dict[str, Dict[str, float]] = {}
+        self.zapret_testing = False         # идёт подбор стратегии — слежение zapret не перезапускает
+        self.network = ""                   # имя текущей сети (для стратегии zapret «по сети»)
         self._watch_thread: Optional[threading.Thread] = None
         self._watch_fails = 0
         self._watch_next = 0.0
@@ -487,11 +492,59 @@ class Core:
             self._watch_thread.start()
 
     def _watch_loop(self) -> None:
+        tick = 0
         while not self._watch_stop.wait(WATCH_INTERVAL):
+            tick += 1
             try:
                 self.watch_once()
             except Exception as exc:
                 log.debug("VPN: проверка: %r", exc)
+            if tick % NETWORK_WATCH_TICKS == 1:
+                try:
+                    self.watch_network()
+                except Exception as exc:
+                    log.debug("сеть: проверка: %r", exc)
+            if tick % SERVICE_WATCH_TICKS == 0:
+                try:
+                    self.watch_services()
+                except Exception as exc:
+                    log.debug("службы: проверка: %r", exc)
+
+    def watch_services(self) -> None:
+        """Zapret и TG WS Proxy включены, а процесс пропал (упал, его закрыли) — запускаем снова.
+        Две проверки подряд: чтобы не мешать, когда их как раз перезапускают."""
+        if self.restarting_for_update or not self.lock.acquire(blocking=False):
+            return  # сейчас что-то включают или выключают
+        try:
+            checks = (("zapret", "Zapret", lambda: self.zapret.status().running,
+                       lambda: self.zapret.start(self.strategy, self.zapret_mode)),
+                      ("tg", "TG WS Proxy", lambda: self.tg.status().running, self.tg.start))
+            now = time.monotonic()
+            for key, title, alive, start in checks:
+                st = self._svc_watch.setdefault(key, {"down": 0, "fails": 0, "next": 0.0})
+                if key == "zapret" and self.zapret_testing:
+                    continue  # идёт подбор стратегии — zapret то запускают, то останавливают
+                installed = self.zapret.is_installed() if key == "zapret" else self.tg.is_installed()
+                if not self.settings.get(key, "enabled") or not installed or alive():
+                    st.update(down=0, fails=0, next=0.0)
+                    continue
+                st["down"] += 1
+                if st["down"] < 2 or now < st["next"]:
+                    continue
+                if st["fails"] == 0:
+                    log.warning("%s неожиданно остановился — запускаю снова", title)
+                try:
+                    start()
+                except Exception as exc:
+                    st["fails"] += 1
+                    delay = min(RECONNECT_MAX_DELAY, WATCH_INTERVAL * SERVICE_WATCH_TICKS * 2 ** (st["fails"] - 1))
+                    st["next"] = now + delay
+                    log.error("%s не запустился: %s — следующая попытка через %d с", title, exc, delay)
+                else:
+                    st.update(down=0, fails=0, next=0.0)
+                    log.info("%s снова работает", title)
+        finally:
+            self.lock.release()
 
     def watch_once(self) -> None:
         """VPN неожиданно остановился (упал движок, служба туннеля) — подключаем его снова.
@@ -522,6 +575,153 @@ class Core:
                 log.info("VPN снова подключён")
         finally:
             self.lock.release()
+
+    # ------------------------------------------------------------ стратегия zapret: подбор и память по сетям
+    def watch_network(self) -> Optional[str]:
+        """Сменилась сеть — если для неё запомнена своя стратегия zapret, переключаемся на неё.
+        Возвращает имя стратегии, если переключились."""
+        from . import netid
+        name = netid.current_network()
+        if not name or name == self.network:
+            return None
+        first = not self.network
+        self.network = name
+        log.info("Сеть: %s", name)
+        saved = (self.settings.get("zapret", "networks") or {}).get(name) or {}
+        strategy = saved.get("strategy") or ""
+        if not strategy or self.zapret_testing or not (self.zapret.root / strategy).exists():
+            return None
+        ws = saved.get("youtube_ws") or ""
+        same_ws = not self.zapret.v2 or not ws or ws == self.zapret.youtube_ws_mode()
+        if strategy == self.strategy and same_ws:
+            return None
+        if not self.lock.acquire(blocking=False):
+            self.network = "" if first else self.network  # проверим ещё раз в следующую минуту
+            return None
+        try:
+            self.settings.set("zapret", "strategy", strategy)
+            if self.zapret.v2 and ws and ws in zapret.YOUTUBE_WS_MODES:
+                self.zapret.set_youtube_ws_mode(ws)
+            log.info("Сеть «%s»: стратегия zapret %s (запомнена для этой сети)", name, strategy)
+            st = self.zapret.status()
+            if st.running or st.service_installed:
+                self.zapret.start(strategy, "service" if st.service_installed else self.zapret_mode)
+        finally:
+            self.lock.release()
+        return strategy
+
+    def remember_network_strategy(self) -> None:
+        """Текущая стратегия (и режим YouTube WS) — рабочая для этой сети."""
+        if not self.network:
+            from . import netid
+            self.network = netid.current_network()
+        if not self.network:
+            return
+        nets = dict(self.settings.get("zapret", "networks") or {})
+        nets[self.network] = {"strategy": self.strategy,
+                              "youtube_ws": self.zapret.youtube_ws_mode() if self.zapret.v2 else ""}
+        self.settings.set("zapret", "networks", nets)
+        log.info("Стратегия %s запомнена для сети «%s»", self.strategy, self.network)
+
+    def zapret_autopick(self, progress: Optional[Callable[[int, int, str], None]] = None,
+                        cancel: Optional[threading.Event] = None) -> Optional[str]:
+        """Подбирает стратегию zapret: перебирает все и включает лучшую (в прежнем режиме — программа или
+        служба); в zapret 2.x для лучшей проверяет и режимы YouTube WS. Запоминает выбор для этой сети.
+        None — ни одна не помогла (возвращается прежняя стратегия)."""
+        from .strategy_test import StrategyTester, _measure, pick_best
+        zm = self.zapret
+        st = zm.status()
+        mode = "service" if st.service_installed else self.zapret_mode
+        prev = (st.service_strategy + ".bat") if st.service_installed and st.service_strategy else self.strategy
+        tester = StrategyTester(zm, zm.strategies())
+        if cancel is not None:
+            tester.cancel = cancel
+        self.zapret_testing = True
+        log.info("Автоподбор стратегии zapret: %d стратегий", len(tester.strategies))
+        try:
+            results = tester.run(lambda i, total, name, _prev: progress and progress(i, total, name))
+            best = pick_best(results)
+            if best is None:
+                log.warning("Автоподбор: ни одна стратегия не помогла — возвращаю %s", prev)
+                zm.start(prev, mode)
+                return None
+            ws_note = ""
+            if zm.v2 and not tester.cancel.is_set() and any(
+                    k in f for f in best.failed for k in ("youtube", "youtu.be", "ytimg", "googlevideo")):
+                # YouTube всё ещё не весь — пробуем режимы YouTube WS на лучшей стратегии
+                scores = {}
+                for i, ws in enumerate(zapret.YOUTUBE_WS_MODES):
+                    if tester.cancel.is_set():
+                        break
+                    if progress:
+                        progress(len(tester.strategies) + 1, len(tester.strategies) + 1, f"{best.name} · YouTube WS: {ws}")
+                    zm.set_youtube_ws_mode(ws)
+                    try:
+                        zm.start_process(best.name)
+                        time.sleep(1.0)
+                        r = _measure(best.name, tester.urls, tester.timeout)
+                        scores[ws] = r.score
+                    except Exception as exc:
+                        log.debug("Автоподбор: YouTube WS %s: %r", ws, exc)
+                    finally:
+                        zm.kill_winws()
+                if scores:
+                    ws_best = max(scores, key=lambda k: scores[k])
+                    zm.set_youtube_ws_mode(ws_best)
+                    ws_note = f", YouTube WS: {ws_best}"
+            self.settings.set("zapret", "strategy", best.name)
+            self.settings.set("zapret", "enabled", True)
+            zm.start(best.name, mode)
+            log.info("Автоподбор: выбрана %s — %d из %d проверок%s", best.name, best.ok, best.total, ws_note)
+        finally:
+            self.zapret_testing = False
+        self.remember_network_strategy()
+        return best.name
+
+    def repair_network(self) -> List[str]:
+        """«Починить»: сбросить DNS и правило DNS прежнего туннеля, перезапустить то, что включено
+        (VPN, zapret, TG прокси) — так освобождаются и сетевые ресурсы, которые держали наши программы.
+        Возвращает сделанные шаги (для сообщения и журнала)."""
+        steps: List[str] = []
+        log.info("Починка интернета: начало")
+        with self.lock:
+            try:
+                if winutil.IS_WINDOWS:
+                    winutil.run_logged(["ipconfig", "/flushdns"])
+                else:
+                    zapret._flush_dns_linux()
+                steps.append("кэш DNS сброшен")
+            except Exception as exc:
+                log.warning("Починка: кэш DNS: %r", exc)
+            if not self.awg.status().running:
+                try:
+                    self.awg.restore_dns()
+                except Exception as exc:
+                    log.debug("Починка: правило DNS: %r", exc)
+            if self.settings.get("vpn", "enabled"):
+                try:
+                    self._vpn_start()
+                    steps.append("VPN переподключён")
+                except Exception as exc:
+                    self._vpn_parts = ()
+                    self._killswitch_idle()
+                    steps.append(f"VPN не подключился: {exc}")
+            if self.settings.get("zapret", "enabled") and self.zapret.is_installed():
+                try:
+                    self.zapret.start(self.strategy, self.zapret_mode)
+                    steps.append("zapret перезапущен")
+                except Exception as exc:
+                    steps.append(f"zapret не запустился: {exc}")
+            if self.settings.get("tg", "enabled") and self.tg.is_installed():
+                try:
+                    self.tg.stop()
+                    self.tg.start()
+                    steps.append("TG прокси перезапущен")
+                except Exception as exc:
+                    steps.append(f"TG прокси не запустился: {exc}")
+        for step in steps:
+            log.info("Починка: %s", step)
+        return steps
 
     def vpn_enable(self, progress: Optional[ProgressCb] = None) -> None:
         with self.lock:
