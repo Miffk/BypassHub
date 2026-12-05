@@ -14,6 +14,7 @@ window.Home = (() => {
         <button class="btn" data-act="check" id="check">${icon("refresh")}Проверить</button>
       </div>
     </header>
+    <section class="card problem" id="problem" hidden></section>
     <div class="top-row">
     <section class="card hero" id="hero">
       <button class="power" data-act="vpn" aria-label="Включить или выключить VPN"><span class="ring"></span>
@@ -166,6 +167,16 @@ window.Home = (() => {
     morph(el, `<i></i>${pending.length ? "Доступно: " + pending.map(esc).join(", ") : esc(u.note || "Всё актуально")}`);
   }
 
+  function problem(p) {
+    const el = document.getElementById("problem");
+    el.hidden = !p;
+    if (!p) return;
+    el.classList.toggle("warn", p.level === "warn");
+    morph(el, `<div class="squircle">${icon(p.level === "warn" ? "lock" : "stethoscope")}</div>
+      <div class="pr-body"><div class="pr-title">${esc(p.title)}</div><div class="pr-detail">${esc(p.detail)}</div></div>
+      ${p.fix ? `<button class="btn primary" data-act="${esc(p.fix)}" ${p.busy ? "disabled" : ""}>${p.busy ? "Чиню…" : esc(p.fix_label)}</button>` : ""}`);
+  }
+
   function render(s) {
     const on = [["VPN", s.vpn.on], ["Zapret", s.zapret.on], ["TG WS Proxy", s.tg.on]].filter((x) => x[1]).map((x) => x[0]);
     document.getElementById("summary").textContent = on.length ? "Работает: " + on.join(", ")
@@ -176,6 +187,7 @@ window.Home = (() => {
     const ping = document.getElementById("ping");
     ping.disabled = !!s.pinging;
     ping.textContent = s.pinging ? "Проверка…" : "Проверить пинг";
+    problem(s.problem);
     hero(s.vpn);
     mini("mini-zapret", "Zapret", s.zapret);
     mini("mini-tg", "TG прокси", s.tg);

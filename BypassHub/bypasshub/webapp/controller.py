@@ -13,7 +13,7 @@ import time
 import traceback
 from typing import Any, Callable, Deque, Dict, List, Optional
 
-from .. import __version__, netcheck, palette as PL, tgproxy, vpn, winutil
+from .. import __version__, health, netcheck, palette as PL, tgproxy, vpn, winutil
 from ..core import Core, UpdateInfo, VpnState
 from ..log import log
 from ..tgproxy import TgStatus
@@ -43,6 +43,7 @@ class WebApp:
         self.alerts: List[Dict[str, str]] = []     # окна с ошибкой или сообщением — покажет страница
         self.avail: Dict[str, netcheck.ServiceState] = {}
         self.ip: Optional[netcheck.PublicIp] = None
+        self.problem: Optional[Dict[str, Any]] = None   # диагноз «что сломалось» для главной
         self.ip_at = ""
         self.pings: Dict[str, Optional[float]] = {}
         self.pings_real = False
@@ -200,10 +201,14 @@ class WebApp:
         route = self._route
 
         def work():
-            return netcheck.check_services(), netcheck.public_ip()
+            states, ip = netcheck.check_services(), netcheck.public_ip()
+            # ничего не открывается — выясняем, что именно сломалось (несколько секунд)
+            probes = None if ip is not None or any(st.ok or st.partial for st in states) else health.run_probes()
+            return states, ip, probes
 
         def done(res):
-            states, ip = res
+            states, ip, probes = res
+            self._set_problem(probes)
             for st in states:  # почему сервис недоступен — в журнал (только когда это меняется)
                 prev = self.avail.get(st.name)
                 if not st.ok and st.detail and (prev is None or prev.ok or prev.detail != st.detail):
@@ -219,6 +224,27 @@ class WebApp:
                              "VPN подключён" if route and route[0] else "без VPN")
                 self.ip, self.ip_at = ip, time.strftime("%H:%M")
         self.run("check", work, done, "Проверка…", "Проверка доступности")
+
+    def _set_problem(self, probes) -> None:
+        """Диагноз для главной: что сломалось и что с этим сделать (None — всё в порядке)."""
+        if probes is None or "vpn" in self.busy or self.vs.reconnecting:
+            problem = None  # интернет есть, или VPN как раз переподключается — не пугаем зря
+        else:
+            strict_offline = bool(self.vs.killswitch and not self.vs.running)
+            found = health.diagnose(probes, bool(self.vs.running), strict_offline)
+            problem = found.to_dict() if found else None
+            if found:
+                log.warning("Диагностика: %s%s", found.title, f" ({'; '.join(probes.errors[:3])})" if probes.errors else "")
+        if problem is None and self.problem is not None:
+            log.info("Диагностика: интернет снова работает")
+        self.problem = problem
+
+    def repair(self) -> None:
+        def done(steps):
+            self.problem = None
+            self._schedule_check(3.0)  # и сразу проверить, помогло ли
+            return "Готово: " + ", ".join(steps) if steps else "Готово"
+        self.run("repair", self.core.repair_network, done, "Чиню…", "Починка интернета")
 
     def ping_servers(self, max_age: float = 0) -> None:
         core = self.core

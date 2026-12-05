@@ -157,7 +157,8 @@ def state(app) -> Dict[str, Any]:
                       "strict": bool(s.get("vpn", "killswitch_strict")) or app.core.lockdown_enabled(),
                       "lockdown": app.core.lockdown_enabled()},
             "servers": servers(app), "ip": ip_state(app), "speed": speed_state(app), "avail": avail(app), "updates": updates_state(app),
-            "checking": "check" in app.busy, "pinging": "ping" in app.busy}
+            "checking": "check" in app.busy, "pinging": "ping" in app.busy,
+            "problem": dict(app.problem, busy="repair" in app.busy) if app.problem else None}
 
 
 # ------------------------------------------------------------------ действия
@@ -188,6 +189,7 @@ ACTIONS = {
     "zapret.power": lambda app, v: app.toggle("zapret", bool(v)),
     "tg.power": lambda app, v: app.toggle("tg", bool(v)),
     "check": lambda app, v: app.check_services(),
+    "repair": lambda app, v: app.repair(),
     "ping": lambda app, v: app.ping_servers(),
     "server": lambda app, v: app.select_server(str(v)),
     "ru_direct": _quick("ru_direct"),

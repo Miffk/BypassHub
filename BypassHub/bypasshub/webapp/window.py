@@ -379,6 +379,7 @@ class _QtTray:
             self.actions[key] = act
         menu.addAction("Открыть прокси в Telegram", bg(home.open_in_telegram))
         menu.addSeparator()
+        menu.addAction("Починить интернет", bg(app.repair))
         menu.addAction("Проверить обновления", bg(app.run_updates))
         menu.addAction("Выход", bg(app.quit))
         self.menu = menu
@@ -427,6 +428,9 @@ class _TrayAdapter:
 
     def run_updates(self, force_install: bool = False, background: bool = False):
         self._app.run_updates(force_install, background)
+
+    def repair_network(self):
+        self._app.repair()
 
     def quit_app(self):
         self._app.quit()

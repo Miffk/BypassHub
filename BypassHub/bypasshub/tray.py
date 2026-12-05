@@ -62,6 +62,8 @@ class Tray:
             ps.MenuItem("Открыть прокси в Telegram",
                         lambda: app.call_ui(lambda: app.pages["home"][1].open_in_telegram())),
             ps.Menu.SEPARATOR,
+            ps.MenuItem("Починить интернет", lambda: app.call_ui(lambda: app.repair_network()),
+                        visible=hasattr(app, "repair_network")),
             ps.MenuItem("Проверить обновления", lambda: app.call_ui(lambda: app.run_updates())),
             ps.MenuItem("Выход", lambda: app.call_ui(app.quit_app)),
         )

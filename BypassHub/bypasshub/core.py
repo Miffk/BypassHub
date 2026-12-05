@@ -21,6 +21,7 @@ from .zapret import ZapretManager
 
 ProgressCb = Callable[[str, int, int], None]  # (компонент, сделано, всего)
 WATCH_INTERVAL = 5          # как часто проверять, что VPN работает, с
+SERVICE_WATCH_TICKS = 3     # zapret и TG прокси — каждые 3 проверки VPN (15 с)
 RECONNECT_MAX_DELAY = 60    # пауза между попытками переподключения растёт до этого значения, с
 
 
@@ -82,6 +83,7 @@ class Core:
         self._vpn_parts: Tuple[str, ...] = ()
         self._endpoint_cache: Dict[str, List[str]] = {}  # IP серверов AmneziaWG: на случай, если DNS недоступен
         self._watch_stop = threading.Event()
+        self._svc_watch: Dict[str, Dict[str, float]] = {}
         self._watch_thread: Optional[threading.Thread] = None
         self._watch_fails = 0
         self._watch_next = 0.0
@@ -487,11 +489,52 @@ class Core:
             self._watch_thread.start()
 
     def _watch_loop(self) -> None:
+        tick = 0
         while not self._watch_stop.wait(WATCH_INTERVAL):
+            tick += 1
             try:
                 self.watch_once()
             except Exception as exc:
                 log.debug("VPN: проверка: %r", exc)
+            if tick % SERVICE_WATCH_TICKS == 0:
+                try:
+                    self.watch_services()
+                except Exception as exc:
+                    log.debug("службы: проверка: %r", exc)
+
+    def watch_services(self) -> None:
+        """Zapret и TG WS Proxy включены, а процесс пропал (упал, его закрыли) — запускаем снова.
+        Две проверки подряд: чтобы не мешать, когда их как раз перезапускают."""
+        if self.restarting_for_update or not self.lock.acquire(blocking=False):
+            return  # сейчас что-то включают или выключают
+        try:
+            checks = (("zapret", "Zapret", lambda: self.zapret.status().running,
+                       lambda: self.zapret.start(self.strategy, self.zapret_mode)),
+                      ("tg", "TG WS Proxy", lambda: self.tg.status().running, self.tg.start))
+            now = time.monotonic()
+            for key, title, alive, start in checks:
+                st = self._svc_watch.setdefault(key, {"down": 0, "fails": 0, "next": 0.0})
+                installed = self.zapret.is_installed() if key == "zapret" else self.tg.is_installed()
+                if not self.settings.get(key, "enabled") or not installed or alive():
+                    st.update(down=0, fails=0, next=0.0)
+                    continue
+                st["down"] += 1
+                if st["down"] < 2 or now < st["next"]:
+                    continue
+                if st["fails"] == 0:
+                    log.warning("%s неожиданно остановился — запускаю снова", title)
+                try:
+                    start()
+                except Exception as exc:
+                    st["fails"] += 1
+                    delay = min(RECONNECT_MAX_DELAY, WATCH_INTERVAL * SERVICE_WATCH_TICKS * 2 ** (st["fails"] - 1))
+                    st["next"] = now + delay
+                    log.error("%s не запустился: %s — следующая попытка через %d с", title, exc, delay)
+                else:
+                    st.update(down=0, fails=0, next=0.0)
+                    log.info("%s снова работает", title)
+        finally:
+            self.lock.release()
 
     def watch_once(self) -> None:
         """VPN неожиданно остановился (упал движок, служба туннеля) — подключаем его снова.
@@ -522,6 +565,51 @@ class Core:
                 log.info("VPN снова подключён")
         finally:
             self.lock.release()
+
+    def repair_network(self) -> List[str]:
+        """«Починить»: сбросить DNS и правило DNS прежнего туннеля, перезапустить то, что включено
+        (VPN, zapret, TG прокси) — так освобождаются и сетевые ресурсы, которые держали наши программы.
+        Возвращает сделанные шаги (для сообщения и журнала)."""
+        steps: List[str] = []
+        log.info("Починка интернета: начало")
+        with self.lock:
+            try:
+                if winutil.IS_WINDOWS:
+                    winutil.run_logged(["ipconfig", "/flushdns"])
+                else:
+                    zapret._flush_dns_linux()
+                steps.append("кэш DNS сброшен")
+            except Exception as exc:
+                log.warning("Починка: кэш DNS: %r", exc)
+            if not self.awg.status().running:
+                try:
+                    self.awg.restore_dns()
+                except Exception as exc:
+                    log.debug("Починка: правило DNS: %r", exc)
+            if self.settings.get("vpn", "enabled"):
+                try:
+                    self._vpn_start()
+                    steps.append("VPN переподключён")
+                except Exception as exc:
+                    self._vpn_parts = ()
+                    self._killswitch_idle()
+                    steps.append(f"VPN не подключился: {exc}")
+            if self.settings.get("zapret", "enabled") and self.zapret.is_installed():
+                try:
+                    self.zapret.start(self.strategy, self.zapret_mode)
+                    steps.append("zapret перезапущен")
+                except Exception as exc:
+                    steps.append(f"zapret не запустился: {exc}")
+            if self.settings.get("tg", "enabled") and self.tg.is_installed():
+                try:
+                    self.tg.stop()
+                    self.tg.start()
+                    steps.append("TG прокси перезапущен")
+                except Exception as exc:
+                    steps.append(f"TG прокси не запустился: {exc}")
+        for step in steps:
+            log.info("Починка: %s", step)
+        return steps
 
     def vpn_enable(self, progress: Optional[ProgressCb] = None) -> None:
         with self.lock:
