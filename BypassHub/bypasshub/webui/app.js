@@ -19,7 +19,7 @@ const App = (() => {
     const d = demo();
     if (!d) return null;
     if (method === "boot") return d.boot;
-    if (method === "poll") return { home: d.pages.home, page: d.pages[args[0]], rev: "demo-" + args[0], dots: d.boot.dots };
+    if (method === "poll") return { home: d.pages.home, page: d.pages[args[0]], sheet: d.sheet, rev: "demo-" + args[0], dots: d.boot.dots };
     return { toast: "Демо: " + args[1] };
   }
 
@@ -61,6 +61,7 @@ const App = (() => {
     if (page === "home") {
       if (!$("hero")) $("content").innerHTML = Home.html();
       if (res.home) Home.render(res.home);
+      sheet(res.sheet);
     } else if (res.page && (force || res.rev !== rev)) {
       const active = document.activeElement;
       const focusId = active && active.dataset ? active.dataset.input : null;
@@ -83,17 +84,31 @@ const App = (() => {
       if (focusId) { const el = document.querySelector(`[data-input="${CSS.escape(focusId)}"]`); if (el) el.focus(); }
       $("content").scrollTop = scroll;
       const log = $("log"); if (log && atEnd) log.scrollTop = log.scrollHeight;
-      const sh = $("sheet");
-      const inner = sh.querySelector(".sheet");
-      const sheetScroll = inner ? inner.scrollTop : 0;
-      morph(sh, Forms.sheet(res.page.sheet));
-      const inner2 = sh.querySelector(".sheet"); if (inner2) inner2.scrollTop = sheetScroll;
+      sheet(res.page.sheet);
     }
-    if (page === "home" || (res.page && !res.page.sheet)) { if ($("sheet").innerHTML) $("sheet").innerHTML = ""; }
+    if (page !== "home" && res.page && !res.page.sheet) sheet(null);
     rev = res.rev ?? rev;
     (res.toasts || []).forEach((t) => toast(t.text, t.kind));
     alertQueue.push(...(res.alerts || []));
     showAlerts();
+  }
+
+  // окно поверх страницы (мастер, подбор стратегии…): без мерцания; набранное в его полях не теряется
+  function sheet(sh) {
+    const el = $("sheet");
+    if (!sh) { if (el.innerHTML) el.innerHTML = ""; return; }
+    const inner = el.querySelector(".sheet");
+    const scroll = inner ? inner.scrollTop : 0;
+    morph(el, Forms.sheet(sh));
+    el.querySelectorAll("[data-input]").forEach((inp) => {
+      const v = dirty[inp.dataset.input];
+      if (v !== undefined && inp !== document.activeElement) inp.value = v;
+    });
+    el.querySelectorAll("[data-field]").forEach((inp) => {
+      const v = dirty["chk:" + inp.dataset.field];
+      if (v !== undefined) inp.checked = v;
+    });
+    const inner2 = el.querySelector(".sheet"); if (inner2) inner2.scrollTop = scroll;
   }
 
   const alertQueue = [];

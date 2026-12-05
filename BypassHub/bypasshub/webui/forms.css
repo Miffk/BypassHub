@@ -68,7 +68,7 @@
 .row-label { width: 200px; flex: none; display: flex; align-items: center; color: var(--text); font-weight: 500; }
 .row-items { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .switch-row .lbl { display: flex; flex-direction: column; gap: 1px; }
-.switch-row .lbl small { color: var(--muted); font-size: 11.5px; }
+.switch-row .lbl small { color: var(--muted); font-size: 11.5px; flex-basis: 100%; }  /* подсказка — всегда своей строкой */
 .switch-row .lbl { flex-direction: row; align-items: center; flex-wrap: wrap; }
 .switch-row.disabled { opacity: .5; }
 .sec-body .switch-row { padding: 4px 0; }

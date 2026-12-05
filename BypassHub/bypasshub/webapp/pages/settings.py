@@ -59,6 +59,8 @@ def build(app):
         *[ui.toggle(f"app.{k}", text, s.get("app", k)) for k, text in APP_SWITCHES],
         ui.toggle("ui.web", "Новый интерфейс (это окно)", s.get("app", "ui") != "qt",
                   help="Выключите, чтобы вернуться к прежнему окну. Изменение — после перезапуска BypassHub."),
+        ui.buttons(ui.button("wizard", "Мастер первого запуска", icon="bolt",
+                             tip="Заново: что нужно — обход, Telegram, VPN, — и BypassHub сам всё включит")),
     ]))
 
     h = s.data["hotkeys"]
@@ -268,6 +270,12 @@ def _autostart(app, on):
     app.run("autostart", work, None, "", "Автозапуск")
 
 
+def _wizard(app, _):
+    from .wizard import WizardSheet
+    app.sheet = WizardSheet(app)
+    return {"go": "home"}
+
+
 def _app_switch(key):
     return lambda app, on: app.core.settings.set("app", key, bool(on))
 
@@ -360,6 +368,6 @@ ACTIONS = {
     "hotkey.clear": _hk_clear, "hotkeys.defaults": _hk_defaults,
     "data.open": lambda app, v: winutil.open_path(app.core.paths.root), "data.export": _export,
     "data.import": _import, "url": lambda app, url: app.open_url(str(url)),
-    "dev.unlock": _dev_unlock, "dev.off": _dev_off, "lockdown": _lockdown,
+    "wizard": _wizard, "dev.unlock": _dev_unlock, "dev.off": _dev_off, "lockdown": _lockdown,
     **{f"app.{k}": _app_switch(k) for k, _ in APP_SWITCHES},
 }

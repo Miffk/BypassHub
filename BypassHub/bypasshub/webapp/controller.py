@@ -448,6 +448,9 @@ class WebApp:
         return {"changelog": seen != __version__}
 
     def boot(self) -> Dict[str, Any]:
+        from .pages.wizard import WizardSheet, should_show
+        if self.sheet is None and should_show(self.core.settings):  # до dots(): та отмечает «окно открывали»
+            self.sheet = WizardSheet(self)
         expanded = self.core.settings.get("ui", "expanded") or []
         from .flutter import animations
         return {"nav": NAV, "version": __version__, "theme": self.theme(), "dots": self.dots(),
@@ -462,6 +465,7 @@ class WebApp:
         try:
             if page == "home":
                 res["home"] = self.pages.home_state(self)
+                res["sheet"] = self.sheet.schema() if self.sheet else None
             else:
                 schema = self.pages.build(self, page)
                 if self.sheet:
