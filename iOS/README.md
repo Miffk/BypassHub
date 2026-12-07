@@ -9,7 +9,7 @@
 
 ## Установка
 
-1. Скачайте `BypassHub-ios.ipa` со страницы **[Releases](https://github.com/Miffk/BypassHub/releases/latest)**
+1. Скачайте `BypassHub-ios.ipa` из выпуска **[2.0.0](https://github.com/Miffk/BypassHub/releases/tag/bypasshub-v2.0.0)** (новые версии для iOS пока не выпускаются; сборка включается переменной `BUILD_IOS` = `true` в настройках Actions)
    (тестовые сборки — в GitHub → **Actions** → **BypassHub build** → **Artifacts** → **BypassHub-ios**).
 2. Подпишите IPA своим сертификатом (`.p12` + `.mobileprovision`) в **ESign**, **Sideloadly** или **zsign**:
    - **не удаляйте плагины/расширения** (в ESign — не включайте «Удалить плагины»): VPN работает
