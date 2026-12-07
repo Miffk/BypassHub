@@ -204,7 +204,7 @@ def _add_clipboard(app, _):
 
 
 def _add_files(app, _):
-    paths = app.pick_files("Конфиги AmneziaWG", "Конфиг AmneziaWG / WireGuard (*.conf)", many=True)
+    paths = app.pick_files("Конфиги AmneziaWG", "Конфиги AmneziaWG и WireGuard (*.conf)", many=True)
     if not paths:
         return {}
     files = []
