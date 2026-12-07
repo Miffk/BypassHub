@@ -12,9 +12,9 @@
 ![iOS 15+](https://img.shields.io/badge/iOS-15%2B-lightgrey)
 [![Сборка](https://github.com/Miffk/BypassHub/actions/workflows/bypasshub.yml/badge.svg)](https://github.com/Miffk/BypassHub/actions/workflows/bypasshub.yml)
 
-**[⬇ Скачать для Windows](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub.exe)** &nbsp;·&nbsp; **[⬇ Скачать для Linux](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-linux-x86_64)** &nbsp;·&nbsp; **[⬇ Скачать для Android](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-android.apk)** &nbsp;·&nbsp; **[⬇ Скачать для iOS](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-ios.ipa)**
+**[⬇ Скачать для Windows](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub.exe)** &nbsp;·&nbsp; **[⬇ Скачать для Linux](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-linux-x86_64)** &nbsp;·&nbsp; **[⬇ Скачать для Android](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-android.apk)**
 
-<sub>iOS-версия ставится только с вашим сертификатом через ESign, Sideloadly и т. п. — см. [iPhone и iPad](#iphone-и-ipad)</sub>
+<sub>Новые версии для iPhone и iPad пока не выпускаются — последняя есть в [2.0.0](https://github.com/Miffk/BypassHub/releases/tag/bypasshub-v2.0.0), см. [iPhone и iPad](#iphone-и-ipad)</sub>
 
 <sub>Все версии и история изменений — на странице [Releases](https://github.com/Miffk/BypassHub/releases)</sub>
 
@@ -386,6 +386,11 @@ VPN вставьте ключ на вкладке **VPN** и нажмите **VP
 
 ## iPhone и iPad
 
+> [!NOTE]
+> Новые версии для iOS пока не выпускаются: последняя сборка — в выпуске
+> [2.0.0](https://github.com/Miffk/BypassHub/releases/tag/bypasshub-v2.0.0). Версии для Windows, Linux и Android
+> выходят как обычно.
+
 BypassHub для iOS (iOS 15 и новее) умеет то же, что версия для Android: **обход блокировок без VPN**, **TG WS Proxy**
 и **VPN** по ключам VLESS и AmneziaVPN с раздельным туннелированием. На iPhone все три можно включить одновременно:
 сайты из списков обхода (YouTube, Discord…) идут напрямую с обходом, остальное — через VPN.
@@ -397,7 +402,7 @@ BypassHub для iOS (iOS 15 и новее) умеет то же, что вер�
 
 **Установка:**
 
-1. Скачайте [BypassHub-ios.ipa](https://github.com/Miffk/BypassHub/releases/latest/download/BypassHub-ios.ipa).
+1. Скачайте [BypassHub-ios.ipa](https://github.com/Miffk/BypassHub/releases/download/bypasshub-v2.0.0/BypassHub-ios.ipa).
 2. Подпишите его своим сертификатом в ESign (или Sideloadly, zsign). **Не удаляйте плагины/расширения** — VPN
    работает во встроенном расширении `BypassHub Tunnel`.
 3. Установите и откройте BypassHub. При первом включении iOS попросит разрешение добавить VPN-конфигурацию.
@@ -560,6 +565,8 @@ build.bat
 
 Версия для Android (Go + Kotlin) собирается в GitHub Actions; как собрать её самому — в [Android/README.md](Android/README.md).
 Версия для iOS (то же ядро на Go + SwiftUI) — тоже в GitHub Actions, без подписи; сборка — в [iOS/README.md](iOS/README.md).
+Сейчас она выключена: чтобы снова собирать и выпускать её, задайте в репозитории переменную `BUILD_IOS` = `true`
+(Settings → Secrets and variables → Actions → Variables).
 
 ## Благодарности и лицензии
 

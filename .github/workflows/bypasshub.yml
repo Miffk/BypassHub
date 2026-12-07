@@ -296,7 +296,10 @@ jobs:
 
   # iOS: неподписанный IPA — его подписывают своим сертификатом (ESign, Sideloadly, zsign), см. iOS/README.md.
   # В релиз попадает как BypassHub-ios.ipa — без подписи, её ставят своим сертификатом.
+  # Пока выключено: собирается, только если в репозитории задана переменная BUILD_IOS = true
+  # (Settings → Secrets and variables → Actions → Variables).
   ios:
+    if: vars.BUILD_IOS == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -344,7 +347,11 @@ jobs:
 
   release:
     needs: [windows, linux, android, ios]
-    if: startsWith(github.ref, 'refs/tags/bypasshub-v') || inputs.release != ''
+    # iOS может быть выключен (skipped) — тогда релиз без IPA
+    if: >-
+      !cancelled() && (startsWith(github.ref, 'refs/tags/bypasshub-v') || inputs.release != '') &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' && needs.android.result == 'success' &&
+      (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -355,13 +362,19 @@ jobs:
       - name: Files
         id: files
         run: |
-          files="dist/BypassHub.exe"$'\n'"dist/BypassHub-linux-x86_64"$'\n'"dist/BypassHub-ios.ipa"
+          files="dist/BypassHub.exe"$'\n'"dist/BypassHub-linux-x86_64"
+          if [ "${{ needs.ios.result }}" = "success" ]; then
+            files="$files"$'\n'"dist/BypassHub-ios.ipa"
+            ios="**iPhone и iPad** — **BypassHub-ios.ipa** ставится только **со своим сертификатом**: подпишите его в ESign, Sideloadly или zsign (не удаляя плагины) и установите. Без сертификата iOS-версию не установить — подробнее в [README](https://github.com/Miffk/BypassHub#iphone-и-ipad). На iPhone новую версию нужно подписать и установить заново (серверы и настройки сохранятся)."
+          else
+            ios="Версия для iPhone и iPad в этом выпуске не собиралась."
+          fi
           if [ "${{ needs.android.outputs.signed }}" = "true" ]; then
             files="$files"$'\n'"dist/BypassHub-android.apk"
           else
-            echo "::warning::APK не подписан ключом релизов — в релиз попадут BypassHub.exe, BypassHub-linux-x86_64 и BypassHub-ios.ipa, без APK"
+            echo "::warning::APK не подписан ключом релизов — в релиз попадут остальные файлы, без APK"
           fi
-          { echo "list<<EOF"; echo "$files"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          { echo "list<<EOF"; echo "$files"; echo "EOF"; echo "ios=$ios"; } >> "$GITHUB_OUTPUT"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -381,9 +394,6 @@ jobs:
             **Android** (телефоны, планшеты, Android TV) — скачайте **BypassHub-android.apk** и установите
             (Android попросит разрешить установку из этого источника).
 
-            **iPhone и iPad** — **BypassHub-ios.ipa** ставится только **со своим сертификатом**: подпишите его
-            в ESign, Sideloadly или zsign (не удаляя плагины) и установите. Без сертификата iOS-версию не установить —
-            подробнее в [README](https://github.com/Miffk/BypassHub#iphone-и-ipad).
+            Windows, Linux и Android обновятся сами.
 
-            Windows, Linux и Android обновятся сами; на iPhone новую версию нужно подписать и установить заново
-            (серверы и настройки сохранятся).
+            ${{ steps.files.outputs.ios }}
