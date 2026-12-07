@@ -2,6 +2,7 @@
 запуск и обновления."""
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any, List
@@ -31,6 +32,19 @@ class Api:
 
     def act(self, page, action, value=None):
         return self._app.act(str(page or "home"), str(action or ""), value)
+
+
+def file_filter(text: str) -> str:
+    """Фильтр окна выбора файла для pywebview: «Описание (*.ext;*.ext)».
+
+    pywebview принимает в описании только буквы, цифры и пробелы — «/», точки, скобки и прочее он отвергает
+    («is not a valid file filter»), и окно выбора файла не открывается. Здесь же подставляется перевод.
+    """
+    m = re.match(r"^(.*?)\s*\((\*[^()]*)\)$", tr(text))
+    if not m:
+        return text
+    desc = re.sub(r"\s+", " ", re.sub(r"[^\w ]+", " ", m.group(1))).strip() or "Files"
+    return f"{desc} ({m.group(2).replace(' ', '')})"
 
 
 class _TrayHome:
@@ -167,7 +181,7 @@ class WindowApp(WebApp):
 
     def pick_files(self, title: str, kinds: str = "", many: bool = False) -> List[str]:
         import webview
-        types = tuple(t for t in (kinds, "Все файлы (*.*)") if t)
+        types = tuple(file_filter(t) for t in (kinds, "Все файлы (*.*)") if t)
         try:
             res = self.window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=many, file_types=types)
         except Exception as exc:
@@ -179,7 +193,7 @@ class WindowApp(WebApp):
         import webview
         try:
             res = self.window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name,
-                                                 file_types=("Настройки BypassHub (*.json)",))
+                                                 file_types=(file_filter("Настройки BypassHub (*.json)"),))
         except Exception as exc:
             log.error("Сохранение файла: %s", exc)
             return ""

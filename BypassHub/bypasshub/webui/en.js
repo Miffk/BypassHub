@@ -460,7 +460,7 @@ window.I18N_EN = {
 "«Весь трафик» — через VPN идёт всё (виртуальный сетевой адаптер). «Системный прокси» — только браузеры и программы, которые учитывают настройки прокси Windows, остальные работают как обычно.": "“All traffic” — everything goes via VPN (a virtual network adapter). “System proxy” — only browsers and programs that respect the Windows proxy settings; the rest work as usual.",
 "от": "from",
 "Конфиги AmneziaWG": "AmneziaWG configs",
-"Конфиг AmneziaWG / WireGuard (*.conf)": "AmneziaWG / WireGuard config (*.conf)",
+"Конфиги AmneziaWG и WireGuard (*.conf)": "AmneziaWG and WireGuard configs (*.conf)",
 "Новое название сервера:": "New server name:",
 "Подписка удалена": "Subscription deleted",
 "Подписки": "Subscriptions",
