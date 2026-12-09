@@ -34,14 +34,15 @@ def _context(tls: str) -> ssl.SSLContext:
     return tlsctx.context(ssl.TLSVersion.TLSv1_3 if tls == TLS13 else ssl.TLSVersion.TLSv1_2)
 
 
-def probe(url: str, tls: str = TLS12, timeout: float = 5.0) -> Probe:
-    """TCP + TLS + HEAD-запрос. Успех — получен любой HTTP-ответ."""
+def probe(url: str, tls: str = TLS12, timeout: float = 5.0, ip: str = "") -> Probe:
+    """TCP + TLS + HEAD-запрос. Успех — получен любой HTTP-ответ. ip — подключаться к этому адресу, а имя сайта
+    передавать только в TLS (как TG WS Proxy: адрес из настройки DC → IP)."""
     parts = urlsplit(url)
     host, port = parts.hostname or "", parts.port or 443
     path = parts.path or "/"
     start = time.monotonic()
     try:
-        with socket.create_connection((host, port), timeout=min(3.0, timeout)) as raw:
+        with socket.create_connection((ip or host, port), timeout=min(3.0, timeout)) as raw:
             raw.settimeout(timeout)
             with _context(tls).wrap_socket(raw, server_hostname=host) as s:
                 s.sendall(f"HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\n"
@@ -72,13 +73,34 @@ def probe_many(urls: Sequence[str], tls_versions: Sequence[str] = (TLS12, TLS13)
         return list(pool.map(lambda job: probe(job[0], job[1], timeout), jobs))
 
 
+def tcp_probe(label: str, host: str, port: int = 443, timeout: float = 5.0) -> Probe:
+    """Только TCP-подключение — для серверов, которые говорят не по HTTP (MTProto Telegram)."""
+    start = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return Probe(label, "TCP", True, (time.monotonic() - start) * 1000)
+    except (socket.timeout, TimeoutError):
+        return Probe(label, "TCP", False, 0, "таймаут")
+    except ConnectionResetError:
+        return Probe(label, "TCP", False, 0, "соединение сброшено (похоже на DPI)")
+    except ConnectionRefusedError:
+        return Probe(label, "TCP", False, 0, "соединение отклонено")
+    except Exception as exc:
+        return Probe(label, "TCP", False, 0, type(exc).__name__)
+
+
 # ---------------------------------------------------------------- индикаторы сервисов
 
 SERVICES: Dict[str, List[str]] = {
     "Discord": ["https://discord.com", "https://gateway.discord.gg", "https://cdn.discordapp.com"],
     "YouTube": ["https://www.youtube.com", "https://i.ytimg.com", "https://redirector.googlevideo.com"],
-    "Telegram": ["https://telegram.org", "https://web.telegram.org"],
 }
+
+# Telegram проверяется не по сайтам (telegram.org и web.telegram.org в России закрыты, а приложение при этом
+# работает), а по тому, куда ходит само приложение: основные серверы MTProto (DC) — и, если запущен TG WS Proxy,
+# его путь: WebSocket kws<N>.web.telegram.org на адрес из его настройки DC → IP.
+TG_DCS = (("DC2", "149.154.167.51"), ("DC4", "149.154.167.91"), ("DC1", "149.154.175.53"))
+TG_WS = "https://kws{dc}.web.telegram.org/apiws"
 
 
 @dataclass
@@ -90,17 +112,39 @@ class ServiceState:
     detail: str
 
 
-def check_services(timeout: float = 6.0) -> List[ServiceState]:
-    urls = [u for lst in SERVICES.values() for u in lst]
-    results = {p.url: p for p in probe_many(urls, (TLS13,), timeout)}
-    states = []
+def _state(name: str, probes: List[Probe]) -> ServiceState:
+    good = [p for p in probes if p.ok]
+    ms = sum(p.ms for p in good) / len(good) if good else None
+    bad = [f"{urlsplit(p.url).hostname or p.url}: {p.error}" for p in probes if not p.ok]
+    return ServiceState(name, len(good) == len(probes), 0 < len(good) < len(probes), ms, "; ".join(bad))
+
+
+def _telegram(direct: List[Probe], ws: List[Probe]) -> ServiceState:
+    """Через прокси работает — значит, Telegram доступен, даже если напрямую к серверам не пускают."""
+    via = [p for p in ws if p.ok]
+    if via:
+        return ServiceState("Telegram", True, False, sum(p.ms for p in via) / len(via), "")
+    st = _state("Telegram", direct)
+    if ws:
+        st.detail = "; ".join(x for x in (st.detail, "через TG WS Proxy: " + "; ".join(
+            f"{urlsplit(p.url).hostname}: {p.error}" for p in ws)) if x)
+    return st
+
+
+def check_services(timeout: float = 6.0, tg_proxy: Optional[Dict[int, str]] = None) -> List[ServiceState]:
+    """tg_proxy — запущен TG WS Proxy: его настройка DC → IP ({2: "149.154.167.220"})."""
+    jobs = [lambda u=u: probe(u, TLS13, timeout) for lst in SERVICES.values() for u in lst]
+    jobs += [lambda dc=dc, ip=ip: tcp_probe(dc, ip, timeout=min(4.0, timeout)) for dc, ip in TG_DCS]
+    jobs += [lambda dc=dc, ip=ip: probe(TG_WS.format(dc=dc), TLS13, timeout, ip=ip)
+             for dc, ip in sorted((tg_proxy or {}).items())]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(lambda job: job(), jobs))
+    states, i = [], 0
     for name, lst in SERVICES.items():
-        probes = [results[u] for u in lst]
-        good = [p for p in probes if p.ok]
-        ms = sum(p.ms for p in good) / len(good) if good else None
-        bad = [f"{urlsplit(p.url).hostname}: {p.error}" for p in probes if not p.ok]
-        states.append(ServiceState(name, len(good) == len(probes), 0 < len(good) < len(probes), ms,
-                                   "; ".join(bad)))
+        states.append(_state(name, results[i:i + len(lst)]))
+        i += len(lst)
+    direct, ws = results[i:i + len(TG_DCS)], results[i + len(TG_DCS):]
+    states.append(_telegram(direct, ws))
     return states
 
 
