@@ -218,10 +218,19 @@ const App = (() => {
     if (!tip) return;
     h.classList.remove("up");
     h.style.removeProperty("--tip-dx");
+    // края — не окна, а области, которая обрезает содержимое (страница прокручивается отдельно от меню:
+    // за её левый край подсказка уходила под боковое меню)
+    let L = 0, T = 0, R = window.innerWidth, B = window.innerHeight;
+    for (let p = h.parentElement; p && p !== document.body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+      const b = p.getBoundingClientRect();
+      L = Math.max(L, b.left); T = Math.max(T, b.top); R = Math.min(R, b.right); B = Math.min(B, b.bottom);
+    }
     const r = h.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
-    if (r.bottom + 8 + th > window.innerHeight - 8 && r.top - 8 - th > 8) h.classList.add("up");
+    if (r.bottom + 8 + th > B - 8 && r.top - 8 - th > T + 8) h.classList.add("up");
     const left = r.left + r.width / 2 - tw / 2;
-    const shift = Math.min(0, window.innerWidth - 12 - (left + tw)) + Math.max(0, 12 - left);
+    const shift = Math.min(0, R - 12 - (left + tw)) + Math.max(0, L + 12 - left);
     if (shift) h.style.setProperty("--tip-dx", `calc(-50% + ${Math.round(shift)}px)`);
   });
 

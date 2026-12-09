@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import base64
+import os
 import socket
 import ssl
 import time
@@ -17,6 +19,7 @@ from . import tls as tlsctx
 
 TLS12 = "TLS1.2"
 TLS13 = "TLS1.3"
+TLS_AUTO = "auto"   # версию выбирают клиент и сервер сами — как обычное приложение
 
 
 @dataclass
@@ -31,12 +34,15 @@ class Probe:
 def _context(tls: str) -> ssl.SSLContext:
     # с теми же корневыми сертификатами, что и для GitHub: иначе без нужного корневого в хранилище Windows
     # любой сайт выглядел бы как «подмена сертификата»
+    if tls == TLS_AUTO:
+        return tlsctx.context()
     return tlsctx.context(ssl.TLSVersion.TLSv1_3 if tls == TLS13 else ssl.TLSVersion.TLSv1_2)
 
 
-def probe(url: str, tls: str = TLS12, timeout: float = 5.0, ip: str = "") -> Probe:
+def probe(url: str, tls: str = TLS12, timeout: float = 5.0, ip: str = "", ws: bool = False) -> Probe:
     """TCP + TLS + HEAD-запрос. Успех — получен любой HTTP-ответ. ip — подключаться к этому адресу, а имя сайта
-    передавать только в TLS (как TG WS Proxy: адрес из настройки DC → IP)."""
+    передавать только в TLS (как TG WS Proxy: адрес из настройки DC → IP). ws — вместо HEAD открыть WebSocket,
+    как это делает TG WS Proxy."""
     parts = urlsplit(url)
     host, port = parts.hostname or "", parts.port or 443
     path = parts.path or "/"
@@ -45,8 +51,14 @@ def probe(url: str, tls: str = TLS12, timeout: float = 5.0, ip: str = "") -> Pro
         with socket.create_connection((ip or host, port), timeout=min(3.0, timeout)) as raw:
             raw.settimeout(timeout)
             with _context(tls).wrap_socket(raw, server_hostname=host) as s:
-                s.sendall(f"HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\n"
-                          f"Connection: close\r\n\r\n".encode())
+                if ws:
+                    key = base64.b64encode(os.urandom(16)).decode()
+                    s.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+                              f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                              f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n".encode())
+                else:
+                    s.sendall(f"HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\n"
+                              f"Connection: close\r\n\r\n".encode())
                 head = s.recv(64)
         ok = head.startswith(b"HTTP/")
         return Probe(url, tls, ok, (time.monotonic() - start) * 1000, "" if ok else "нет HTTP-ответа")
@@ -135,7 +147,8 @@ def check_services(timeout: float = 6.0, tg_proxy: Optional[Dict[int, str]] = No
     """tg_proxy — запущен TG WS Proxy: его настройка DC → IP ({2: "149.154.167.220"})."""
     jobs = [lambda u=u: probe(u, TLS13, timeout) for lst in SERVICES.values() for u in lst]
     jobs += [lambda dc=dc, ip=ip: tcp_probe(dc, ip, timeout=min(4.0, timeout)) for dc, ip in TG_DCS]
-    jobs += [lambda dc=dc, ip=ip: probe(TG_WS.format(dc=dc), TLS13, timeout, ip=ip)
+    # TLS — без жёсткой версии: сервер kws* не принимает «только TLS 1.3» (PROTOCOL_VERSION), а прокси и не требует
+    jobs += [lambda dc=dc, ip=ip: probe(TG_WS.format(dc=dc), TLS_AUTO, timeout, ip=ip, ws=True)
              for dc, ip in sorted((tg_proxy or {}).items())]
     with ThreadPoolExecutor(max_workers=12) as pool:
         results = list(pool.map(lambda job: job(), jobs))
