@@ -213,13 +213,22 @@ class WebApp:
         self.core.stats.event(text, "vpn")
 
     # ------------------------------------------------------------------ проверки
+    def _tg_dc_ip(self):
+        """Настройка DC → IP запущенного TG WS Proxy — по ней проверяется его путь к Telegram."""
+        try:
+            return tgproxy.parse_dc_ip(self.core.tg.load_config().get("dc_ip") or tgproxy.DEFAULT_CONFIG["dc_ip"])
+        except Exception:
+            return tgproxy.parse_dc_ip(tgproxy.DEFAULT_CONFIG["dc_ip"])
+
     def check_services(self) -> None:
         self._last_check = time.time()
 
         route = self._route
 
+        tg_proxy = self._tg_dc_ip() if self.ts.running else None
+
         def work():
-            states, ip = netcheck.check_services(), netcheck.public_ip()
+            states, ip = netcheck.check_services(tg_proxy=tg_proxy), netcheck.public_ip()
             # ничего не открывается — выясняем, что именно сломалось (несколько секунд)
             probes = None if ip is not None or any(st.ok or st.partial for st in states) else health.run_probes()
             return states, ip, probes
