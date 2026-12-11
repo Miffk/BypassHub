@@ -109,6 +109,10 @@ def test_firewall_script(tmp_path):
     assert "udp dport { 443, 1024-65535 }" in script  # пересекающиеся диапазоны слиты
     assert "queue num 200 bypass" in script and "meta mark & 0x40000000 != 0 accept" in script
     assert "--dports 80,443,1024:65535" in script and "--queue-bypass" in script
+    # адаптер VPN («Весь трафик») — мимо nfqws: его поддельные пакеты внутри адаптера испортили бы соединения
+    assert 'oifname { "lo", "bypasshub-vpn" } accept' in script and 'iifname { "lo", "bypasshub-vpn" } accept' in script
+    assert "-o bypasshub-vpn -j RETURN" in script and "-i bypasshub-vpn -j RETURN" in script
+    assert linux.VPN_IFACE == "bypasshub-vpn"
     path = tmp_path / "fw.sh"
     path.write_text(script, encoding="utf-8")
     if shutil.which("sh"):
