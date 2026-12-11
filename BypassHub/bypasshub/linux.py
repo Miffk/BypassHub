@@ -318,6 +318,9 @@ def _multiport_chunks(ranges: List[Tuple[int, int]]) -> List[str]:
     return chunks
 
 
+VPN_IFACE = "bypasshub-vpn"  # адаптер sing-box в режиме «Весь трафик» (vpn.INTERFACE_NAME)
+
+
 def firewall_script(tcp: str, udp: str, qnum: int = QNUM, v2: bool = False) -> str:
     """Сценарий sh с командами up/down: пакеты первых секунд соединений на портах стратегии
     уходят в очередь nfqws. Сначала nftables, если его нет — iptables (iptables-nft).
@@ -325,10 +328,12 @@ def firewall_script(tcp: str, udp: str, qnum: int = QNUM, v2: bool = False) -> s
     t, u = merge_ports(tcp), merge_ports(udp)
     t_out, t_in, u_out, u_in = (20, 10, 5, 3) if v2 else (6, 3, 6, 0)
     mark = f"0x{DESYNC_MARK:08x}"
+    # адаптер VPN («Весь трафик») — мимо: эти соединения и так уходят в туннель, а поддельные пакеты
+    # nfqws, рассчитанные не дойти до сервера, внутри адаптера дошли бы до sing-box и испортили соединение
     nft = [f"table inet {FW_TABLE} {{",
            "  chain post {",
            "    type filter hook postrouting priority mangle; policy accept;",
-           '    oifname "lo" accept',
+           f'    oifname {{ "lo", "{VPN_IFACE}" }} accept',
            f"    meta mark & {mark} != 0 accept"]
     if t:
         nft.append(f"    tcp dport {{ {_nft_ports(t)} }} ct original packets 1-{t_out} queue num {qnum} bypass")
@@ -337,7 +342,7 @@ def firewall_script(tcp: str, udp: str, qnum: int = QNUM, v2: bool = False) -> s
     nft += ["  }",
             "  chain pre {",
             "    type filter hook prerouting priority filter; policy accept;",
-            '    iifname "lo" accept']
+            f'    iifname {{ "lo", "{VPN_IFACE}" }} accept']
     if t:
         nft.append(f"    tcp sport {{ {_nft_ports(t)} }} ct reply packets 1-{t_in} queue num {qnum} bypass")
     if u and u_in:
@@ -346,8 +351,10 @@ def firewall_script(tcp: str, udp: str, qnum: int = QNUM, v2: bool = False) -> s
 
     ipt_up: List[str] = []
     for chain, hook in ((FW_CHAIN + "_POST", "POSTROUTING"), (FW_CHAIN + "_PRE", "PREROUTING")):
+        io = "o" if hook == "POSTROUTING" else "i"
         ipt_up += [f'  "$ipt" -t mangle -N {chain} 2>/dev/null; "$ipt" -t mangle -F {chain}',
-                   f'  "$ipt" -t mangle -A {chain} -{"o" if hook == "POSTROUTING" else "i"} lo -j RETURN']
+                   f'  "$ipt" -t mangle -A {chain} -{io} lo -j RETURN',
+                   f'  "$ipt" -t mangle -A {chain} -{io} {VPN_IFACE} -j RETURN']
         if hook == "POSTROUTING":
             ipt_up.append(f'  "$ipt" -t mangle -A {chain} -m mark --mark {mark}/{mark} -j RETURN')
             protos = (("tcp", t, t_out), ("udp", u, u_out))

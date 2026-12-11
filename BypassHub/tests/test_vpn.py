@@ -116,6 +116,15 @@ def test_build_config_tun_and_proxy(tmp_path):
     assert not any("domain_suffix" in r for r in cfg["route"]["rules"]) and "rule_set" not in cfg["route"]
 
 
+def test_tun_stack_passes_linux_firewall():
+    """Linux: соединения программ sing-box принимает сам (gVisor) — через стек системы они выглядели бы
+    входящими подключениями на адаптер, и firewalld/ufw их отбрасывали: в «Весь трафик» не открывалось ничего."""
+    from bypasshub import winutil
+    assert vpn.TUN_STACK == ("gvisor" if winutil.IS_LINUX else "mixed")
+    cfg = vpn.build_config(vpn.socks_outbound(1080), "tun", True, bypass=["203.0.113.5"])
+    assert cfg["inbounds"][0]["stack"] == vpn.TUN_STACK
+
+
 def test_build_config_over_amneziawg():
     cfg = vpn.build_config(vpn.awg_outbound("BypassHub"), "tun", True, bypass=["203.0.113.5"])
     assert cfg["outbounds"][0] == {"type": "direct", "tag": "proxy", "bind_interface": "BypassHub",

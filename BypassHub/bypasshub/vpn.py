@@ -45,10 +45,14 @@ MAX_VERSION = (1, 16)  # не включая
 PINNED_VERSION = "1.14.3"  # если GitHub API недоступен
 
 # в Linux имя сетевого интерфейса — до 15 символов и без пробелов
-INTERFACE_NAME = "bypasshub-vpn" if winutil.IS_LINUX else "BypassHub VPN"
+INTERFACE_NAME = linux.VPN_IFACE if winutil.IS_LINUX else "BypassHub VPN"
 AUTO_TAG = "auto"                     # группа «лучший сервер»
 URLTEST_URL = "https://www.gstatic.com/generate_204"
 TUN_ADDRESS = "172.19.0.1/30"
+# Как sing-box принимает соединения программ из адаптера. «mixed» — TCP через стек системы: для Linux это
+# входящие подключения на адаптер, и сетевой экран (firewalld, ufw) их отбрасывает — в режиме «Весь трафик» не
+# открывалось ничего. gVisor принимает их сам, мимо сетевого экрана.
+TUN_STACK = "gvisor" if winutil.IS_LINUX else "mixed"
 DEFAULT_PROXY_PORT = 2080
 
 MODES = {"tun": "Весь трафик", "proxy": "Системный прокси"}
@@ -1031,7 +1035,7 @@ def build_config(proxy: Any, mode: str = "tun", ru_direct: bool = True,
         inbound: Dict[str, Any] = {
             "type": "tun", "tag": "tun-in", "interface_name": INTERFACE_NAME,
             "address": [TUN_ADDRESS], "mtu": 9000, "auto_route": True, "strict_route": True,
-            "stack": "mixed",
+            "stack": TUN_STACK,
         }
         if bypass:
             inbound["route_exclude_address"] = bypass
